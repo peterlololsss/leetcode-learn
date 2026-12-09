@@ -1,0 +1,626 @@
+{
+  "catalog_version": "0.1.0-seed",
+  "audit": {
+    "status": "unaudited",
+    "drafted_by": "model (design session, 2026-11-20)",
+    "rule": "learnctl treats an unaudited catalog as usable for Tier 0 simulation and content review only, never for learner-facing decisions; non-legacy edges are llm_proposed/audited=false and therefore inert in v_kc_edge"
+  },
+  "references": [
+    {
+      "id": "ref.min_heap",
+      "contract": "list-backed binary min-heap; push appends and sifts up, pop moves the last element to the root and sifts down (smaller child, left on ties); returns the array"
+    },
+    {
+      "id": "ref.union_find_pc",
+      "contract": "parent array initialised to itself; find(x) compresses every node on the path to point at the root; union(a, b) sets parent[find(b)] = find(a) unless equal (no rank); returns the parent array"
+    },
+    {
+      "id": "ref.next_greater",
+      "contract": "monotonic stack of indices; returns, for each index, the next strictly greater value to its right, or -1"
+    },
+    {
+      "id": "ref.window_max_deque",
+      "contract": "monotonic deque of indices (values decreasing, ties evicted from the back); returns the list of maxima for every full window of size k"
+    },
+    {
+      "id": "ref.lower_bound_trace",
+      "contract": "half-open lower_bound on a sorted list with mid = (lo + hi) // 2; returns the (lo, hi) pair at the start of every iteration followed by the final lo"
+    },
+    {
+      "id": "ref.bfs_order",
+      "contract": "BFS from a source over adjacency lists sorted ascending, marking visited on enqueue; returns nodes in dequeue order"
+    },
+    {
+      "id": "ref.kahn_min",
+      "contract": "Kahn's algorithm that always removes the smallest-index node with in-degree zero (min-heap); returns the order, or null if a cycle leaves nodes unremoved"
+    },
+    {
+      "id": "ref.lcs_table",
+      "contract": "longest-common-subsequence table over prefix lengths, dp[0][*] = dp[*][0] = 0; returns dp[i][j]"
+    },
+    {
+      "id": "ref.bst_insert",
+      "contract": "unbalanced BST insertion in the given order, duplicates ignored; returns the in-order and pre-order key lists"
+    },
+    {
+      "id": "ref.dynamic_array_copies",
+      "contract": "simulates n appends to an array with initial capacity 1 that doubles when full; returns the total number of element copies made by resizes"
+    },
+    {
+      "id": "ref.cost_key_table",
+      "contract": "answer key mapping (template id, variant) to a canonical big-O string; learner answers are normalised (spacing, log base, n^2 vs n*n) before comparison"
+    },
+    {
+      "id": "ref.recursion_depth",
+      "contract": "runs the generated recursive snippet on the generated input with a depth counter; returns the maximum number of simultaneously active frames"
+    },
+    {
+      "id": "ref.window_pointer_moves",
+      "contract": "runs a variable window for the longest subarray with sum <= S on non-negative integers; returns the total number of left and right pointer increments"
+    },
+    {
+      "id": "ref.uf_find_steps",
+      "contract": "replays a union/find sequence twice, with and without path compression (no rank either way); returns the total parent links followed by all finds in each run"
+    },
+    {
+      "id": "ref.fib_call_counter",
+      "contract": "counts invocations of plain recursive fib(n) with base cases n <= 1, and of the same function memoised; returns both counts"
+    },
+    {
+      "id": "ref.op_profile_key",
+      "contract": "maps each operation-profile id from the fixed bank to the set of node ids accepted as a correct structure, matched through node aliases"
+    },
+    {
+      "id": "ref.coin_greedy_vs_dp",
+      "contract": "flawed: repeatedly take the largest coin not exceeding the remainder; reference: DP minimum coin count or -1; input valid if coins are distinct integers in [1, 50] including 1 and amount is in [1, 200]"
+    },
+    {
+      "id": "ref.window_count_vs_prefix",
+      "contract": "flawed: shrinking-window count of subarrays with sum exactly k; reference: prefix-sum hash-map count; input valid if length in [1, 12], values in [-10, 10] and k in [1, 1000]"
+    },
+    {
+      "id": "ref.two_pointer_vs_hash",
+      "contract": "flawed: converging pointers on the unsorted array report whether a pair sums to target; reference: hash-set pair check; input valid if length in [2, 10], values in [-20, 20] and |target| <= 1000"
+    },
+    {
+      "id": "ref.bs_step_capped",
+      "contract": "flawed: last index with a[i] <= t using mid = (lo + hi) // 2, lo = mid, hi = mid - 1, capped at 64 steps; fails if the cap is hit or the answer differs from a linear scan; input valid if sorted, length in [1, 10], |values| <= 1000 and |t| <= 1000"
+    }
+  ],
+  "templates": [
+    {
+      "id": "chk.heap-push-pop-trace",
+      "form": "trace",
+      "nodes": [
+        "ds.binary-heap"
+      ],
+      "prompt": "Start from an empty min-heap stored as an array. Apply these operations in order: {ops}. Write the array exactly as it is stored after the last operation.",
+      "generator": {
+        "kind": "heap_ops",
+        "seeded": true,
+        "n_ops": [
+          5,
+          8
+        ],
+        "values": [
+          0,
+          50
+        ],
+        "pop_ratio": 0.3
+      },
+      "grader": {
+        "kind": "exact_list",
+        "reference": "ref.min_heap"
+      },
+      "answer_parse": "int_list",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.uf-path-compression-trace",
+      "form": "trace",
+      "nodes": [
+        "ds.union-find"
+      ],
+      "prompt": "Elements 0..{n_minus_1} each start in their own set. Run these calls in order: {ops}. union(a, b) hangs the root of b under the root of a; find compresses its whole path. Write the parent array afterwards.",
+      "generator": {
+        "kind": "uf_ops",
+        "seeded": true,
+        "n": [
+          6,
+          9
+        ],
+        "n_ops": [
+          5,
+          8
+        ],
+        "find_ratio": 0.3
+      },
+      "grader": {
+        "kind": "exact_list",
+        "reference": "ref.union_find_pc"
+      },
+      "answer_parse": "int_list",
+      "time_box_s": 300,
+      "audited": false
+    },
+    {
+      "id": "chk.next-greater-trace",
+      "form": "trace",
+      "nodes": [
+        "tech.monotonic-stack-next-greater"
+      ],
+      "prompt": "For the list {values}, give for every position the first value to its right that is strictly larger, or -1 if none exists.",
+      "generator": {
+        "kind": "int_list",
+        "seeded": true,
+        "length": [
+          7,
+          10
+        ],
+        "values": [
+          1,
+          20
+        ],
+        "allow_duplicates": true
+      },
+      "grader": {
+        "kind": "exact_list",
+        "reference": "ref.next_greater"
+      },
+      "answer_parse": "int_list",
+      "time_box_s": 180,
+      "audited": false
+    },
+    {
+      "id": "chk.deque-window-max-trace",
+      "form": "trace",
+      "nodes": [
+        "tech.monotonic-deque-window",
+        "ds.deque"
+      ],
+      "prompt": "A window of width {k} slides over {values} one step at a time. List the largest value inside each full window.",
+      "generator": {
+        "kind": "int_list_with_k",
+        "seeded": true,
+        "length": [
+          8,
+          11
+        ],
+        "values": [
+          -9,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ]
+      },
+      "grader": {
+        "kind": "exact_list",
+        "reference": "ref.window_max_deque"
+      },
+      "answer_parse": "int_list",
+      "time_box_s": 180,
+      "audited": false
+    },
+    {
+      "id": "chk.binary-search-lohi-trace",
+      "form": "trace",
+      "nodes": [
+        "tech.binary-search-bounds",
+        "impl.binary-search-template"
+      ],
+      "prompt": "The sorted list a = {values} has n values at indices 0 to n - 1. Run this search for the first index whose value is at least target = {target}: lo = 0, hi = n; while lo < hi: mid = (lo + hi) // 2; if a[mid] < target then lo = mid + 1, else hi = mid. Write the pair (lo, hi) as it stands each time the loop body starts, then the final lo. Do not add a pair for the state after the loop has ended.",
+      "generator": {
+        "kind": "sorted_list_with_target",
+        "seeded": true,
+        "length": [
+          7,
+          12
+        ],
+        "values": [
+          0,
+          40
+        ],
+        "target_present_ratio": 0.5
+      },
+      "grader": {
+        "kind": "exact_list",
+        "reference": "ref.lower_bound_trace"
+      },
+      "answer_parse": "int_pair_list",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.bfs-order-trace",
+      "form": "trace",
+      "nodes": [
+        "tech.bfs-shortest-unweighted",
+        "impl.bfs-visit-on-enqueue"
+      ],
+      "prompt": "Undirected graph with edges {edges}. Breadth-first search starts at node {source}; neighbours are explored in increasing order and a node is marked when it is enqueued. List the nodes in the order they leave the queue.",
+      "generator": {
+        "kind": "random_graph",
+        "seeded": true,
+        "nodes": [
+          6,
+          9
+        ],
+        "edges": [
+          7,
+          12
+        ],
+        "directed": false,
+        "connected": true
+      },
+      "grader": {
+        "kind": "exact_list",
+        "reference": "ref.bfs_order"
+      },
+      "answer_parse": "int_list",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.kahn-order-trace",
+      "form": "trace",
+      "nodes": [
+        "tech.kahn-topo-order"
+      ],
+      "prompt": "Directed edges {edges} over nodes 0..{n_minus_1} (u -> v means u comes first). Produce the ordering obtained by always removing the smallest-numbered node that currently has no incoming edges. Write 'cycle' if no complete ordering exists.",
+      "generator": {
+        "kind": "random_dag",
+        "seeded": true,
+        "nodes": [
+          6,
+          8
+        ],
+        "edges": [
+          6,
+          10
+        ],
+        "cycle_ratio": 0.15
+      },
+      "grader": {
+        "kind": "exact_list_or_token",
+        "reference": "ref.kahn_min",
+        "token": "cycle"
+      },
+      "answer_parse": "int_list",
+      "time_box_s": 300,
+      "audited": false
+    },
+    {
+      "id": "chk.lcs-cell-trace",
+      "form": "trace",
+      "nodes": [
+        "tech.dp-two-sequence"
+      ],
+      "prompt": "Let dp[i][j] be the length of the longest common subsequence of the first i characters of '{a}' and the first j characters of '{b}'. What is dp[{i}][{j}]?",
+      "generator": {
+        "kind": "two_strings_cell",
+        "seeded": true,
+        "length": [
+          5,
+          8
+        ],
+        "alphabet": "abcd"
+      },
+      "grader": {
+        "kind": "exact_int",
+        "reference": "ref.lcs_table"
+      },
+      "answer_parse": "int",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.bst-insert-traversal-trace",
+      "form": "trace",
+      "nodes": [
+        "ds.bst",
+        "tech.bst-inorder"
+      ],
+      "prompt": "Insert {values} one by one into an empty binary search tree with no rebalancing (repeated keys are skipped). Write the pre-order sequence of the resulting tree.",
+      "generator": {
+        "kind": "int_list",
+        "seeded": true,
+        "length": [
+          6,
+          9
+        ],
+        "values": [
+          1,
+          40
+        ],
+        "allow_duplicates": true
+      },
+      "grader": {
+        "kind": "exact_list",
+        "reference": "ref.bst_insert",
+        "field": "preorder"
+      },
+      "answer_parse": "int_list",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.amortized-append-cost",
+      "form": "cost",
+      "nodes": [
+        "ds.array",
+        "an.amortized"
+      ],
+      "prompt": "An array starts with capacity 1 and doubles its capacity, copying every element, whenever an append finds it full. After {n} appends, how many element copies have the resizes made in total? Then state the amortized cost of one append.",
+      "generator": {
+        "kind": "int_param",
+        "seeded": true,
+        "n": [
+          5,
+          40
+        ]
+      },
+      "grader": {
+        "kind": "int_then_complexity",
+        "reference": "ref.dynamic_array_copies",
+        "key_ref": "ref.cost_key_table"
+      },
+      "answer_parse": "int_and_complexity",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.heapify-vs-pushes-cost",
+      "form": "cost",
+      "nodes": [
+        "ds.binary-heap",
+        "an.loop-bounds"
+      ],
+      "prompt": "You hold {n} unsorted numbers and need a min-heap of all of them. Give the worst-case time of (a) pushing them one at a time into an empty heap and (b) building the heap bottom-up in place.",
+      "generator": {
+        "kind": "variant_pick",
+        "seeded": true,
+        "n_symbolic": true
+      },
+      "grader": {
+        "kind": "complexity_pair",
+        "reference": "ref.cost_key_table"
+      },
+      "answer_parse": "complexity_pair",
+      "time_box_s": 180,
+      "audited": false
+    },
+    {
+      "id": "chk.recursion-stack-depth-cost",
+      "form": "cost",
+      "nodes": [
+        "an.space-incl-stack",
+        "ds.binary-tree"
+      ],
+      "prompt": "The function below is called on {input_desc}. What is the largest number of its frames on the call stack at one moment? {snippet}",
+      "generator": {
+        "kind": "recursion_shape",
+        "seeded": true,
+        "shapes": [
+          "skewed_tree_dfs",
+          "balanced_tree_dfs",
+          "binary_fib",
+          "list_recursion"
+        ],
+        "n": [
+          7,
+          31
+        ]
+      },
+      "grader": {
+        "kind": "exact_int",
+        "reference": "ref.recursion_depth"
+      },
+      "answer_parse": "int",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.window-linear-cost",
+      "form": "cost",
+      "nodes": [
+        "xf.nested-scan-to-window",
+        "an.amortized"
+      ],
+      "prompt": "A shrinking-window scan finds the longest run of {values} whose sum stays at most {s}. Count every time the left or right index is advanced during the whole scan. Then give the scan's time bound for length n and say why the inner loop does not make it quadratic.",
+      "generator": {
+        "kind": "nonneg_list_with_bound",
+        "seeded": true,
+        "length": [
+          8,
+          12
+        ],
+        "values": [
+          0,
+          9
+        ],
+        "s": [
+          8,
+          20
+        ]
+      },
+      "grader": {
+        "kind": "int_then_complexity",
+        "reference": "ref.window_pointer_moves",
+        "key_ref": "ref.cost_key_table"
+      },
+      "answer_parse": "int_and_complexity",
+      "time_box_s": 300,
+      "audited": false
+    },
+    {
+      "id": "chk.uf-compression-cost",
+      "form": "cost",
+      "nodes": [
+        "ds.union-find",
+        "an.amortized"
+      ],
+      "prompt": "Replay {ops} on elements 0..{n_minus_1}, where union(a, b) hangs root(b) under root(a). Count the parent links followed by all find calls (a) without path compression and (b) with it.",
+      "generator": {
+        "kind": "uf_chain_ops",
+        "seeded": true,
+        "n": [
+          6,
+          10
+        ],
+        "chain_bias": 0.7,
+        "n_finds": [
+          4,
+          7
+        ]
+      },
+      "grader": {
+        "kind": "exact_int_pair",
+        "reference": "ref.uf_find_steps"
+      },
+      "answer_parse": "int_pair",
+      "time_box_s": 300,
+      "audited": false
+    },
+    {
+      "id": "chk.fib-memo-vs-plain-cost",
+      "form": "cost",
+      "nodes": [
+        "xf.recursion-to-memo",
+        "an.recursion-tree"
+      ],
+      "prompt": "fib(n) returns n when n <= 1 and otherwise fib(n-1) + fib(n-2). How many calls does fib({n}) make in total (counting the first) without a cache, and how many with a cache checked at the start of each call?",
+      "generator": {
+        "kind": "int_param",
+        "seeded": true,
+        "n": [
+          5,
+          12
+        ]
+      },
+      "grader": {
+        "kind": "exact_int_pair",
+        "reference": "ref.fib_call_counter"
+      },
+      "answer_parse": "int_pair",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.op-profile-to-ds-classify",
+      "form": "classify",
+      "nodes": [
+        "ds.binary-heap",
+        "ds.ordered-map",
+        "ds.trie",
+        "ds.hash-map",
+        "ds.linked-list-doubly",
+        "tech.design-lru"
+      ],
+      "prompt": "A component must support these operations, each within the stated bound: {profile}. Name the data structure, or combination, you would build it from.",
+      "generator": {
+        "kind": "op_profile_bank",
+        "seeded": true,
+        "profiles": [
+          "insert_extract_min_peek",
+          "floor_ceiling_with_inserts",
+          "prefix_count_queries",
+          "lru_get_put_evict",
+          "membership_count_unordered"
+        ]
+      },
+      "grader": {
+        "kind": "alias_set_match",
+        "reference": "ref.op_profile_key"
+      },
+      "answer_parse": "node_alias",
+      "time_box_s": 180,
+      "audited": false
+    },
+    {
+      "id": "chk.greedy-coin-counterexample",
+      "form": "counterexample",
+      "nodes": [
+        "tech.greedy-sorted-choice",
+        "an.exchange-argument",
+        "an.counterexample-construction"
+      ],
+      "prompt": "A friend makes change by always taking the largest coin that still fits. Choose a coin set (it must include 1) and an amount for which this uses more coins than necessary.",
+      "generator": {
+        "kind": "fixed_task",
+        "seeded": true
+      },
+      "grader": {
+        "kind": "run_flawed_vs_reference",
+        "reference": "ref.coin_greedy_vs_dp"
+      },
+      "answer_parse": "json_input",
+      "time_box_s": 300,
+      "audited": false
+    },
+    {
+      "id": "chk.window-negatives-counterexample",
+      "form": "counterexample",
+      "nodes": [
+        "tech.sliding-window-variable",
+        "xf.nested-scan-to-window"
+      ],
+      "prompt": "This code counts subarrays summing exactly to k by growing the right end and shrinking from the left while the sum exceeds k. Give an array and k on which its count is wrong.",
+      "generator": {
+        "kind": "fixed_task",
+        "seeded": true,
+        "show_code": "shrinking_window_exact_sum"
+      },
+      "grader": {
+        "kind": "run_flawed_vs_reference",
+        "reference": "ref.window_count_vs_prefix"
+      },
+      "answer_parse": "json_input",
+      "time_box_s": 300,
+      "audited": false
+    },
+    {
+      "id": "chk.two-pointer-unsorted-counterexample",
+      "form": "counterexample",
+      "nodes": [
+        "tech.two-pointers-opposite"
+      ],
+      "prompt": "This code decides whether two entries add up to the target by moving inward from both ends, but it never sorts the input. Give an array and target where it answers incorrectly.",
+      "generator": {
+        "kind": "fixed_task",
+        "seeded": true,
+        "show_code": "converging_pointers_unsorted"
+      },
+      "grader": {
+        "kind": "run_flawed_vs_reference",
+        "reference": "ref.two_pointer_vs_hash"
+      },
+      "answer_parse": "json_input",
+      "time_box_s": 240,
+      "audited": false
+    },
+    {
+      "id": "chk.binary-search-loop-counterexample",
+      "form": "counterexample",
+      "nodes": [
+        "tech.binary-search-bounds",
+        "an.binary-search-termination"
+      ],
+      "prompt": "This search for the last index whose value is at most t uses mid = (lo + hi) // 2 and sets lo = mid when a[mid] <= t, otherwise hi = mid - 1, looping while lo < hi. Give a sorted array and t on which it never stops.",
+      "generator": {
+        "kind": "fixed_task",
+        "seeded": true,
+        "show_code": "lo_equals_mid_floor"
+      },
+      "grader": {
+        "kind": "run_flawed_vs_reference",
+        "reference": "ref.bs_step_capped"
+      },
+      "answer_parse": "json_input",
+      "time_box_s": 240,
+      "audited": false
+    }
+  ]
+}

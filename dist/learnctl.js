@@ -1,0 +1,934 @@
+#!/usr/bin/env node
+// learnctl: the outer harness (DESIGN §3.6). Short-lived; owns setup, the launch, finalize, the map,
+// maintenance and doctor. Exit codes: 0 ok, 1 failure, 2 usage.
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, readFileSync, realpathSync, copyFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { makeCtx } from './lib/session.js';
+import { learnHome, homePaths, PLUGIN_ROOT, CATALOG_DIR, SKILLS_DIR, MOCK_UPSTREAM } from './lib/paths.js';
+import { transcriptHasAssistantTurns, LEARN_COMMAND } from './lib/inSession.js';
+import { readCatalog, catalogStatus } from './lib/catalog.js';
+import { rebuild, derivedChecksum } from './lib/projector.js';
+import { appendEvent, SRC } from './lib/events.js';
+import { getMeta, setMeta } from './lib/db.js';
+import { renderHtmlMap, mapSnapshot } from './lib/map.js';
+import { itemNodes } from './lib/content.js';
+import { templateById } from './lib/catalog.js';
+import { checkSkills, treeHash, upstreamHash } from './lib/integrity.js';
+import { readCookie, storeCookieInteractive } from './lib/secrets.js';
+import { createUpstream } from './lib/upstream.js';
+import { uuid, sha256, pj, VERSION } from './lib/util.js';
+import { parse, UsageError, COMMANDS, topHelp, commandHelp } from './lib/learnctl/args.js';
+import {
+  HOME_DIRS, WEEK_MS, clock, claudeBin, readConfig, writeConfig, installAndRebuild, catalogCounts, replayDiff, backup, listBackups,
+  finalizeOne, sessionKnown, sweepTargets, dueCounts, dueLine, notify, leetServers,
+} from './lib/learnctl/ops.js';
+import { materializePlugin, mcpConfig, learnerSettings, writeReadOnlyJson, claudeArgs, claudeEnv, pluginVersion, enableJudgeHooks } from './lib/learnctl/launch.js';
+import { doctor } from './lib/learnctl/doctor.js';
+import { listCores, readCore, readReview, catalogDb, validateCore, corePacket, packetDigest, reviewStatus, coreOverlay, coreSettings } from './lib/learnctl/core.js';
+import { trialReport, renderReport, sampleTurns } from './lib/learnctl/report.js';
+
+const LEARNCTL_JS = fileURLToPath(import.meta.url);
+const SITES = new Set(['global', 'cn']);
+const MASKED_MODES = new Set(['diagnostic', 'retrieval', 'transfer']);
+
+class Fail extends Error {}
+
+// `learn start|stop --json` collect what the commands they reuse print, and print one JSON line instead.
+let sink = null;
+const say = (s = '') => (sink ? sink.push(String(s)) : process.stdout.write(s + '\n'));
+const warn = (s) => (sink ? sink.push(String(s)) : process.stderr.write(s + '\n'));
+
+// ------------------------------------------------------------------ helpers
+
+/** Open an existing $LEARN_HOME (every command except init refuses to create one). */
+function openHome(o, { readOnly = false } = {}) {
+  const paths = homePaths(o.home);
+  if (!existsSync(paths.db)) throw new Fail(`no learner state at ${paths.db}; run: learnctl init`);
+  return makeCtx({ home: o.home, now: o.now, readOnly });
+}
+
+function withCtx(o, fn, opts) {
+  const ctx = openHome(o, opts);
+  const done = (v) => { ctx.close(); return v; };
+  try {
+    const r = fn(ctx);
+    if (r && typeof r.then === 'function') return r.then(done, (e) => { ctx.close(); throw e; });
+    return done(r);
+  } catch (e) {
+    ctx.close();
+    throw e;
+  }
+}
+
+const ev = (ctx, type, payload, extra = {}) => appendEvent(ctx.db, ctx, {
+  type, actor: extra.actor || 'harness', source: SRC.learnctl, capture: extra.capture || 'computed', attested: 1,
+  session_id: extra.session_id ?? null, payload,
+});
+
+/** <plugin>/upstream/<name>/build/index.js candidates, sorted. */
+function discoverUpstream(root = PLUGIN_ROOT) {
+  const dir = path.join(root, 'upstream');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).sort().map((n) => path.join(dir, n, 'build', 'index.js')).filter((p) => existsSync(p));
+}
+
+function pinnedUpstreamProblem(cfg) {
+  if (!cfg.upstream_entry || !existsSync(cfg.upstream_entry)) return `the upstream entry ${cfg.upstream_entry || '(none)'} does not exist; run learnctl init --upstream ENTRY_JS`;
+  if (!cfg.upstream_sha256) return 'config.json has no upstream_sha256; run learnctl init';
+  if (upstreamHash(cfg.upstream_entry) !== cfg.upstream_sha256) return 'the upstream tree does not match its pinned hash; re-run learnctl init --upstream to re-pin it after reviewing the change';
+  return null;
+}
+
+function schedulerSuggestion(home) {
+  const node = process.execPath;
+  if (process.platform === 'darwin') {
+    return [
+      'Suggested scheduler entry (not installed). Save as ~/Library/LaunchAgents/com.leetcode-learn.tick.plist, then: launchctl load <that file>',
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<plist version="1.0"><dict>',
+      '  <key>Label</key><string>com.leetcode-learn.tick</string>',
+      `  <key>ProgramArguments</key><array><string>${node}</string><string>${LEARNCTL_JS}</string><string>tick</string></array>`,
+      `  <key>EnvironmentVariables</key><dict><key>LEARN_HOME</key><string>${home}</string></dict>`,
+      '  <key>StartCalendarInterval</key><array>',
+      '    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>',
+      '    <dict><key>Hour</key><integer>21</integer><key>Minute</key><integer>0</integer></dict>',
+      '  </array>',
+      '</dict></plist>',
+    ].join('\n');
+  }
+  return `Suggested crontab line (not installed; add with crontab -e):\n0 9,21 * * * LEARN_HOME='${home}' '${node}' '${LEARNCTL_JS}' tick`;
+}
+
+function printLeetServers(env) {
+  const ls = leetServers(env);
+  if (ls.error) say(`Could not read ${ls.file} (${ls.error}); learnctl never edits it.`);
+  else if (ls.names.length) {
+    say(`Other LeetCode MCP servers in ${ls.file}: ${ls.names.join(', ')}.`);
+    say('  They are denied in learner sessions (--strict-mcp-config, and deny rules on mcp__leetcode__* in the session settings).');
+    say('  learnctl does not change your Claude Code configuration; remove or disable them yourself if you want them gone everywhere.');
+  }
+}
+
+// ------------------------------------------------------------------ init
+
+async function cmdInit(o) {
+  const home = o.home;
+  const paths = homePaths(home);
+  let existing = null;
+  try { existing = readConfig(paths); } catch { throw new Fail(`${paths.config} is not valid JSON; fix or remove it`); }
+  const site = o.flags.site ?? existing?.site ?? 'global';
+  if (!SITES.has(site)) throw new UsageError(`--site must be global or cn, not ${site}`, 'init');
+  const lang = o.flags.lang ?? existing?.lang ?? 'python3';
+  if (!/^[a-z0-9]+$/.test(lang)) throw new UsageError(`--lang must be a LeetCode language slug such as python3, not ${lang}`, 'init');
+  if (o.flags.premium && o.flags['no-premium']) throw new UsageError('--premium and --no-premium exclude each other', 'init');
+  const premium = o.flags.premium ? true : o.flags['no-premium'] ? false : Boolean(existing?.premium);
+
+  let entry = o.flags.upstream ? path.resolve(o.flags.upstream) : null;
+  if (!entry) {
+    const found = discoverUpstream();
+    if (found.length) entry = found[found.length - 1];
+    else if (existing?.upstream_entry && existsSync(existing.upstream_entry)) entry = existing.upstream_entry;
+  }
+  if (!entry) {
+    throw new Fail([
+      `No upstream LeetCode MCP server found under ${path.join(PLUGIN_ROOT, 'upstream')}/*/build/index.js.`,
+      'Vendor a reviewed build of jinzcdev/leetcode-mcp-server there, or pass its entry file:',
+      '  learnctl init --upstream /path/to/leetcode-mcp-server/build/index.js',
+      `For a Tier 0 simulation without LeetCode, use the mock: learnctl init --upstream '${path.join(PLUGIN_ROOT, 'test', 'mock', 'leetcode-mock.js')}'`,
+    ].join('\n'));
+  }
+  if (!existsSync(entry) || !statSync(entry).isFile()) throw new Fail(`upstream entry ${entry} is not a file`);
+
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  for (const d of HOME_DIRS) mkdirSync(path.join(home, d), { recursive: true, mode: 0o700 });
+  const fresh = !existsSync(paths.db);
+  const ctx = makeCtx({ home, now: o.now });
+  try {
+    const cat = installAndRebuild(ctx);
+    const sha = upstreamHash(entry);
+    const cfg = { site, lang, premium, upstream_entry: entry, upstream_sha256: sha };
+    writeConfig(paths, cfg);
+    const changed = [];
+    for (const [key, value] of Object.entries({ site, lang, premium })) {
+      const cur = ctx.db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+      if (!cur || cur.value !== JSON.stringify(value)) {
+        ev(ctx, 'settings_changed', { key, value }, { actor: 'learner', capture: 'observed' });
+        changed.push(key);
+      }
+    }
+    say(`${fresh ? 'Created' : 'Updated'} ${home}`);
+    say(`  state.db ${fresh ? 'created' : 'migrated'}; catalog ${cat.version}${cat.changed ? (cat.old ? ` (was ${cat.old})` : ' installed') : ' (unchanged)'}`);
+    say(`  config: site=${site} lang=${lang} premium=${premium}${changed.length ? ` (recorded: ${changed.join(', ')})` : ''}`);
+    say(`  upstream: ${entry} (tree hash ${sha.slice(0, 12)}… pinned)`);
+    const st = catalogStatus(ctx.db);
+    if (!st || !st.audited) {
+      say('  The catalog is NOT audited: learnctl study refuses it until a person audits it (learnctl catalog audit --help).');
+      say('  Tier 0 simulation runs anyway: learnctl study --simulation');
+    }
+    printLeetServers(o.env);
+    say('Next: learnctl auth set (stores your LeetCode cookie in the OS keychain), then learnctl doctor.');
+    say('');
+    say(schedulerSuggestion(home));
+  } finally {
+    ctx.close();
+  }
+  return 0;
+}
+
+// ------------------------------------------------------------------ auth
+
+function cmdAuthSet() {
+  say('Paste your LEETCODE_SESSION cookie at the keychain prompt (input is hidden; learnctl never sees it).');
+  const ok = storeCookieInteractive();
+  say(ok ? 'Stored in the OS keychain.' : 'Not stored (no supported keychain tool, or it was cancelled).');
+  return ok ? 0 : 1;
+}
+
+async function cmdAuthCheck(o) {
+  const paths = homePaths(o.home);
+  const cfg = readConfig(paths);
+  if (!cfg) throw new Fail(`${paths.config} missing; run learnctl init`);
+  const problem = pinnedUpstreamProblem(cfg);
+  if (problem) throw new Fail(`refusing to start the upstream: ${problem}`);
+  const cookie = o.env.LEARNCTL_NO_KEYCHAIN === '1' ? null : readCookie();
+  if (!cookie) {
+    say('not signed in');
+    return 1;
+  }
+  const env = { PATH: o.env.PATH || '', HOME: o.env.HOME || '', LEETCODE_SESSION: cookie };
+  for (const k of Object.keys(o.env)) if (k.startsWith('MOCK_')) env[k] = o.env[k];
+  const up = createUpstream({ command: process.execPath, args: [cfg.upstream_entry], env, site: cfg.site || 'global' });
+  let signedIn = false;
+  try {
+    await up.start();
+    signedIn = (await up.userStatus()).isSignedIn;
+  } catch {
+    signedIn = false;
+  } finally {
+    await up.close().catch(() => {});
+  }
+  say(signedIn ? 'signed in' : 'not signed in');
+  return signedIn ? 0 : 1;
+}
+
+// ------------------------------------------------------------------ catalog
+
+function cmdCatalogBuild(o) {
+  const script = path.join(CATALOG_DIR, 'validate_catalog.py');
+  const r = spawnSync('python3', ['-I', script], { cwd: CATALOG_DIR, encoding: 'utf8', timeout: 120_000 });
+  if (r.error) throw new Fail(`cannot run python3 -I ${script}: ${r.error.code || r.error.message}`);
+  const out = `${r.stdout || ''}${r.stderr || ''}`.split('\n');
+  for (const l of out.filter((x) => /^ERROR\b/.test(x)).slice(0, 50)) say(l);
+  const summary = out.filter((x) => /^errors: \d+, warnings: \d+/.test(x)).pop();
+  say(`validate_catalog.py: ${summary || `exit ${r.status}`}`);
+  if (r.status !== 0) {
+    say('Catalog NOT installed: fix the ERROR lines above.');
+    return 1;
+  }
+  return withCtx(o, (ctx) => {
+    const c = installAndRebuild(ctx);
+    say(c.changed ? `Catalog ${c.version} installed (was ${c.old || 'none'}); projections rebuilt; catalog_version_changed recorded.`
+      : `Catalog ${c.version} reinstalled (unchanged); projections rebuilt.`);
+    return 0;
+  });
+}
+
+const csv = (s) => String(s).split(',').map((x) => x.trim()).filter(Boolean);
+
+function cmdCatalogAudit(o) {
+  const f = o.flags;
+  if (!f.auditor || !f.auditor.trim()) throw new UsageError('--auditor NAME is required', 'catalog audit');
+  if (f.items && f['all-items']) throw new UsageError('--items and --all-items exclude each other', 'catalog audit');
+  if (f.complete && !f.items && !f['all-items']) throw new UsageError('--complete needs --items or --all-items', 'catalog audit');
+  if (!f.items && !f['all-items'] && !f.edges && !f.templates && !f.catalog) throw new UsageError('nothing to audit: give --items, --all-items, --edges, --templates or --catalog', 'catalog audit');
+
+  return withCtx(o, (ctx) => {
+    const cat = readCatalog(CATALOG_DIR, null);
+    const overlayPath = ctx.paths.catalogAudit;
+    let ov = {};
+    if (existsSync(overlayPath)) {
+      try { ov = JSON.parse(readFileSync(overlayPath, 'utf8')); } catch { throw new Fail(`${overlayPath} is not valid JSON; fix or remove it`); }
+    }
+    ov = { auditor: null, audited_ms: null, catalog_audited: false, items: {}, edges: [], templates: [], ...ov };
+
+    const slugs = new Set(cat.items.map((x) => x.slug));
+    const edgeKey = (e) => `${e.type}:${e.from}:${e.to}`;
+    const edges = new Map(cat.graph.edges.map((e) => [edgeKey(e), e]));
+    const tids = new Set(cat.templates.templates.map((t) => t.id));
+
+    const pickItems = f['all-items'] ? [...slugs] : f.items ? csv(f.items) : [];
+    const badItems = pickItems.filter((s) => !slugs.has(s));
+    const pickEdges = f.edges === 'all' ? [...edges.keys()] : f.edges ? csv(f.edges) : [];
+    const badEdges = pickEdges.filter((k) => !edges.has(k));
+    const pickT = f.templates === 'all' ? [...tids] : f.templates ? csv(f.templates) : [];
+    const badT = pickT.filter((t) => !tids.has(t));
+    const bad = [...badItems.map((s) => `item ${s}`), ...badEdges.map((k) => `edge ${k}`), ...badT.map((t) => `template ${t}`)];
+    if (bad.length) throw new UsageError(`not in the catalog: ${bad.slice(0, 10).join(', ')}${bad.length > 10 ? ', …' : ''}`, 'catalog audit');
+
+    for (const s of pickItems) {
+      const prev = ov.items[s] || {};
+      ov.items[s] = { audited: true, approaches_complete: Boolean(f.complete || prev.approaches_complete) };
+    }
+    const have = new Set(ov.edges.map(edgeKey));
+    for (const k of pickEdges) {
+      if (have.has(k)) continue;
+      const e = edges.get(k);
+      ov.edges.push({ type: e.type, from: e.from, to: e.to });
+      have.add(k);
+    }
+    ov.templates = [...new Set([...ov.templates, ...pickT])].sort();
+    if (f.catalog) ov.catalog_audited = true;
+    ov.auditor = f.auditor.trim();
+    ov.audited_ms = ctx.now();
+    writeFileSync(overlayPath, JSON.stringify(ov, null, 2) + '\n', { mode: 0o600 });
+
+    warn(`WARNING: this records that ${ov.auditor} reviewed these catalog rows; do not run it for rows nobody reviewed.`);
+    const r = installAndRebuild(ctx);
+    const c = catalogCounts(ctx.db);
+    say(`Audit overlay updated (${pickItems.length} items${f.complete ? ' with complete approaches' : ''}, ${pickEdges.length} edges, ${pickT.length} templates${f.catalog ? ', catalog flag' : ''}).`);
+    say(`Catalog ${r.version} installed; items audited ${c.items_audited}/${c.items}, edges ${c.edges_audited}/${c.edges}, templates ${c.templates_audited}/${c.templates}; catalog ${c.audited ? 'audited' : 'NOT audited'}.`);
+    return 0;
+  });
+}
+
+function cmdCatalogStatus(o) {
+  return withCtx(o, (ctx) => {
+    const c = catalogCounts(ctx.db);
+    if (!c.version) { say('No catalog installed; run learnctl catalog build.'); return 1; }
+    say(`catalog ${c.version}: ${c.audited ? `audited by ${c.auditor || '(unnamed)'} at ${new Date(c.audited_ms || 0).toISOString()}` : 'NOT audited (learnctl study refuses it; --simulation runs)'}`);
+    say(`items audited ${c.items_audited}/${c.items} (approaches complete ${c.items_complete})`);
+    say(`edges audited ${c.edges_audited}/${c.edges}`);
+    say(`templates audited ${c.templates_audited}/${c.templates}`);
+    return 0;
+  }, { readOnly: true });
+}
+
+// ------------------------------------------------------------------ core
+
+function requireCore(o, cmd) {
+  const id = o.flags.id;
+  if (!id) throw new UsageError('--id CORE is required', cmd);
+  let rec;
+  try { rec = readCore(id); } catch (e) { throw new UsageError(e.message, cmd); }
+  if (!rec) throw new Fail(`no core ${id}; learnctl core list shows the shipped cores`);
+  return rec;
+}
+
+function printValidation(v) {
+  for (const e of v.errors) warn(`ERROR ${e}`);
+  for (const w of v.warnings) warn(`WARN ${w}`);
+}
+
+function cmdCoreList(o) {
+  const cores = listCores();
+  if (!cores.length) { say('No cores are shipped.'); return 0; }
+  let applied = null;
+  if (existsSync(homePaths(o.home).db)) {
+    applied = withCtx(o, (ctx) => pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null), { readOnly: true });
+  }
+  const { db } = catalogDb();
+  try {
+    for (const r of cores) {
+      const c = r.core;
+      const how = applied?.human_audit === false ? ', model review' : '';
+      const mark = applied?.id === r.id ? (applied.sha256 === r.sha ? `  [applied${how}]` : `  [applied${how}, but the file changed since: run core show and core apply again]`) : '';
+      say(`${r.id}  ${c.title}`);
+      say(`    ${c.skills.length} skills, ${c.items.length} items, ${(c.transfer_reserve || []).length} reserves, ${(c.templates || []).length} templates; sha256 ${r.sha.slice(0, 12)}…${mark}`);
+      const rv = readReview(r.id);
+      if (rv) {
+        const st = reviewStatus(r, rv, packetDigest(db, r, validateCore(db, c)));
+        say(`    model review of ${rv.review.reviewed_on || '?'}: ${st.ok ? 'covers the current packet' : `does not cover the current packet (${st.problems.join('; ')})`}`);
+      }
+    }
+  } finally {
+    db.close();
+  }
+  return 0;
+}
+
+function cmdCoreShow(o) {
+  const rec = requireCore(o, 'core show');
+  const { db, version } = catalogDb();
+  try {
+    const v = validateCore(db, rec.core);
+    const out = path.resolve(o.flags.out || `core-${rec.id}-audit.md`);
+    const digest = packetDigest(db, rec, v);
+    const rv = readReview(rec.id);
+    const status = rv ? reviewStatus(rec, rv, digest) : null;
+    writeFileSync(out, corePacket(db, rec, v, { catalogVersion: version, nowMs: o.now(), review: rv ? { rv, status } : null }) + '\n');
+    printValidation(v);
+    say(`Wrote the audit packet for core ${rec.id} to ${out} (${v.errors.length} errors, ${v.warnings.length} warnings; packet digest ${digest.slice(0, 12)}…).`);
+    if (status) say(status.ok ? `Its model review (${rv.review.reviewed_on}) covers this packet: learnctl core apply --id ${rec.id} --model-review records it.` : `Its model review does not cover this packet: ${status.problems.join('; ')}.`);
+    return v.errors.length ? 1 : 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdCoreApply(o) {
+  const f = o.flags;
+  const byModel = Boolean(f['model-review']);
+  const person = typeof f.auditor === 'string' && f.auditor.trim() ? f.auditor.trim() : null;
+  if (byModel && f.auditor !== undefined) throw new UsageError('give either --auditor NAME (a person audited the core) or --model-review, not both', 'core apply');
+  if (!byModel && !person) throw new UsageError('--auditor NAME is required (or --model-review, if no person can audit the core)', 'core apply');
+  if (byModel && f.complete) throw new UsageError('--complete needs a person who checked every accepted solution; a model review cannot attest it', 'core apply');
+  const rec = requireCore(o, 'core apply');
+  const { db: shipped } = catalogDb();
+  let v; let digest; let review = null;
+  try {
+    v = validateCore(shipped, rec.core);
+    digest = packetDigest(shipped, rec, v);
+  } finally { shipped.close(); }
+  printValidation(v);
+  if (v.errors.length) throw new Fail(`core ${rec.id} has ${v.errors.length} error(s); fix the core file and run learnctl core show again`);
+  if (byModel) {
+    let rv;
+    try { rv = readReview(rec.id); } catch (e) { throw new Fail(`catalog/cores/reviews/${rec.id}.json: ${e.message}`); }
+    const st = reviewStatus(rec, rv, digest);
+    if (!st.ok) throw new Fail(`core ${rec.id}'s model review cannot be applied: ${st.problems.join('; ')}. Review the changed rows, update the record, and run learnctl core show again.`);
+    review = rv;
+  }
+  return withCtx(o, (ctx) => {
+    const overlayPath = ctx.paths.catalogAudit;
+    let prev = null;
+    if (existsSync(overlayPath)) {
+      try { prev = JSON.parse(readFileSync(overlayPath, 'utf8')); } catch { throw new Fail(`${overlayPath} is not valid JSON; fix or remove it`); }
+      const bak = `${overlayPath}.bak-${new Date(ctx.now()).toISOString().replace(/[:.]/g, '-')}`;
+      copyFileSync(overlayPath, bak);
+      say(`Previous overlay saved to ${bak}.`);
+    }
+    const ov = coreOverlay(prev, rec, { auditor: person, nowMs: ctx.now(), complete: Boolean(f.complete), review, packetSha: digest });
+    writeFileSync(overlayPath, JSON.stringify(ov, null, 2) + '\n', { mode: 0o600 });
+    if (review) warn(`NOTE: this records that no person audited core ${rec.id}: ${ov.auditor.replace(/; no person audited it$/, '')}. Evidence from it is provisional.`);
+    else warn(`WARNING: this records that ${ov.auditor} reviewed every row of core ${rec.id} in its audit packet; do not run it for a core nobody reviewed.`);
+    const r = installAndRebuild(ctx);
+    const changed = [];
+    for (const [key, value] of coreSettings(rec, { humanAudit: !review, packetSha: digest })) {
+      const cur = ctx.db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+      if (!cur || cur.value !== JSON.stringify(value)) {
+        ev(ctx, 'settings_changed', { key, value }, { actor: 'learner', capture: 'observed' });
+        changed.push(key);
+      }
+    }
+    const c = catalogCounts(ctx.db);
+    say(`Core ${rec.id} applied${review ? ' from its model review (no person audited it)' : ''}: ${rec.core.items.length} items and ${(rec.core.transfer_reserve || []).length} reserves audited${f.complete && !review ? ' with complete approaches' : ''}, ${(rec.core.templates || []).length} templates.`);
+    say(`Catalog ${r.version} installed; items audited ${c.items_audited}/${c.items}, templates ${c.templates_audited}/${c.templates}; catalog ${c.audited ? 'audited' : 'NOT audited'}.`);
+    say(`Settings${changed.length ? ` recorded: ${changed.join(', ')}` : ' unchanged'} (goal skills: ${rec.core.skills.join(', ')}).`);
+    return 0;
+  });
+}
+
+// ------------------------------------------------------------------ report
+
+function cmdReport(o) {
+  const f = o.flags;
+  let sinceMs = null;
+  if (f.since) {
+    sinceMs = Date.parse(f.since);
+    if (!Number.isFinite(sinceMs)) throw new UsageError(`--since ${f.since} is not a date (use YYYY-MM-DD)`, 'report');
+  }
+  const n = f.sample ? Number(f.sample) : 0;
+  if (f.sample && !(Number.isInteger(n) && n > 0)) throw new UsageError('--sample N needs a positive integer', 'report');
+  if (n && !f['sample-out']) throw new UsageError('--sample needs --sample-out DIR', 'report');
+  return withCtx(o, (ctx) => {
+    const rep = trialReport(ctx.db, { sinceMs, nowMs: ctx.now(), includeSimulation: Boolean(f['include-simulation']) });
+    say(renderReport(rep));
+    if (f.json) {
+      writeFileSync(path.resolve(f.json), JSON.stringify(rep, null, 2) + '\n', { mode: 0o600 });
+      say(`\nWrote ${path.resolve(f.json)}.`);
+    }
+    if (n) {
+      const s = sampleTurns(ctx.db, { sinceMs, n, salt: getMeta(ctx.db, 'learner_uuid') || 'sample' });
+      const dir = path.resolve(f['sample-out']);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(path.join(dir, 'turns.json'), JSON.stringify({ turns: s.turns }, null, 2) + '\n', { mode: 0o600 });
+      writeFileSync(path.join(dir, 'key.json'), JSON.stringify({ key: s.key }, null, 2) + '\n', { mode: 0o600 });
+      say(`Wrote ${s.turns.length} sampled tutor turns to ${path.join(dir, 'turns.json')} for labelling, and the detector's verdicts to ${path.join(dir, 'key.json')} (open the key only after labelling).`);
+      if (s.missing) say(`${s.missing} session transcript(s) were not readable; their turns are not in the sample.`);
+    }
+    return 0;
+  }, { readOnly: true });
+}
+
+// ------------------------------------------------------------------ study
+
+async function cmdStudy(o) {
+  const sim = Boolean(o.flags.simulation);
+  const ctx = openHome(o);
+  let launchId;
+  let plan;
+  try {
+    const cfg = readConfig(ctx.paths);
+    if (!cfg) throw new Fail(`${ctx.paths.config} missing; run learnctl init`);
+    const st = catalogStatus(ctx.db);
+    if (!st) throw new Fail('no catalog installed; run learnctl catalog build');
+    if (!st.audited && !sim) {
+      throw new Fail('Refusing to start: the catalog is not audited (KNOWLEDGE §3.1). Apply a reviewed core first (learnctl core list; TRIAL.md), or have a person audit the catalog: learnctl catalog audit --help.\nFor a Tier 0 simulation against the mock upstream (never study data): learnctl study --simulation');
+    }
+    const core = pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
+    if (!sim && core?.human_audit === false) warn(`Core ${core.id} was reviewed by models; no person audited it. Evidence from this trial is provisional (TRIAL.md).`);
+    if (!sim) {
+      const problem = pinnedUpstreamProblem(cfg);
+      if (problem) throw new Fail(`Refusing to start: ${problem}`);
+    }
+
+    launchId = uuid();
+    const runDir = path.join(ctx.paths.run, launchId);
+    const copy = path.join(runDir, 'plugin');
+    mkdirSync(runDir, { recursive: true, mode: 0o700 });
+    mkdirSync(ctx.paths.workspace, { recursive: true, mode: 0o700 });
+    materializePlugin(PLUGIN_ROOT, copy);
+    // The H6b judge is on unless config says leak_judge: false (it is the configuration Tier 0 measured).
+    if (cfg.leak_judge !== false) enableJudgeHooks(copy);
+    const copyReal = realpathSync(copy);
+    const skillHash = treeHash(path.join(copyReal, 'skills'));
+    const now = ctx.now();
+
+    const oldSkill = getMeta(ctx.db, 'skill_version');
+    if (oldSkill !== skillHash) {
+      setMeta(ctx.db, 'skill_version', skillHash);
+      ev(ctx, 'skill_version_changed', { old_hash: oldSkill, new_hash: skillHash, changed_files: [] });
+    }
+    ctx.db.prepare(`INSERT INTO launches (launch_id, created_ms, agent, model_id, plugin_version, skill_tree_hash, config_flags, plugin_root, expires_ms, simulation)
+                    VALUES (?, ?, 'claude-code', ?, ?, ?, ?, ?, ?, ?)`)
+      .run(launchId, now, o.flags.model || 'default', pluginVersion(PLUGIN_ROOT, VERSION), skillHash, JSON.stringify({}), copyReal,
+        now + ctx.params.launch_ttl_hours * 3600_000, sim ? 1 : 0);
+
+    const home = path.resolve(o.home);
+    const mcpPath = path.join(runDir, 'mcp.json');
+    const settingsPath = path.join(runDir, 'settings.json');
+    writeReadOnlyJson(mcpPath, mcpConfig({ copyRoot: copyReal, home, launchId, config: cfg, simulation: sim, baseEnv: o.env }));
+    writeReadOnlyJson(settingsPath, learnerSettings(home));
+    plan = {
+      launch_id: launchId,
+      simulation: sim,
+      command: [claudeBin(o.env), ...claudeArgs({ copyRoot: copyReal, mcpPath, settingsPath, model: o.flags.model })],
+      cwd: ctx.paths.workspace,
+      env: { LEARN_HOME: home, LEARN_LAUNCH_ID: launchId },
+      plugin_root: copyReal,
+      mcp_config: mcpPath,
+      settings: settingsPath,
+      expires_ms: now + ctx.params.launch_ttl_hours * 3600_000,
+    };
+  } finally {
+    ctx.close();
+  }
+
+  if (o.flags['dry-run']) {
+    say(JSON.stringify(plan, null, 2));
+    return 0;
+  }
+
+  if (sim) warn('Tier 0 simulation: mock upstream, unaudited catalog allowed; this session is never study data.');
+  const [bin, ...args] = plan.command;
+  const status = await new Promise((resolve) => {
+    const onSig = () => {}; // the agent gets Ctrl-C; learnctl stays to finalize
+    process.on('SIGINT', onSig);
+    const child = spawn(bin, args, { cwd: plan.cwd, env: claudeEnv(o.env, { home: plan.env.LEARN_HOME, launchId }), stdio: 'inherit' });
+    child.on('error', (e) => { process.off('SIGINT', onSig); warn(`learnctl: cannot start ${bin}: ${e.code || e.message}`); resolve(-1); });
+    child.on('exit', (code) => { process.off('SIGINT', onSig); resolve(code ?? 1); });
+  });
+
+  return withCtx(o, async (ctx) => {
+    ctx.db.prepare('UPDATE launches SET closed_ms = ? WHERE launch_id = ? AND closed_ms IS NULL').run(ctx.now(), launchId);
+    const sid = ctx.db.prepare('SELECT session_id FROM launches WHERE launch_id = ?').get(launchId)?.session_id;
+    const done = [];
+    if (sid) done.push(await finalizeOne(ctx, sid, { reason: 'launch_exited' }));
+    for (const s of sweepTargets(ctx.db, ctx.now())) done.push(await finalizeOne(ctx, s, { reason: 'swept' }));
+    const closed = done.reduce((n, d) => n + d.closed.length, 0);
+    say(`learnctl: launch ${launchId} closed; ${sid ? 'session finalized' : 'no session was bound'}${closed ? `; ${closed} open episode(s) closed as abandoned` : ''}.`);
+    return status === -1 ? 1 : 0;
+  });
+}
+
+// ------------------------------------------------------------------ learn start|stop (in-session learn mode)
+
+const CONFIGURE = 'Set the plugin\'s options first: run /plugin, open leetcode-learn on the Installed tab, choose Configure options and set "Upstream LeetCode MCP server" to the built build/index.js of jinzcdev/leetcode-mcp-server (or turn on "Simulation" to try it against the mock judge). Then start a new session and type /leetcode-learn:learn.';
+
+/** Apply the first shipped core whose model review covers its packet; returns its id, or null. */
+async function applyShippedCore(o) {
+  for (const c of listCores()) {
+    try {
+      const rc = await cmdCoreApply({ ...o, command: 'core apply', flags: { id: c.id, 'model-review': true } });
+      if (rc === 0) return c.id;
+    } catch (e) {
+      if (!(e instanceof Fail) && !(e instanceof UsageError)) throw e;
+    }
+  }
+  return null;
+}
+
+/** The work of `learn start`; refusals are results, not exceptions. */
+async function learnStart(o) {
+  const f = o.flags;
+  if (!f.session) throw new UsageError('--session ID is required', 'learn start');
+  const sid = String(f.session);
+  const sim = Boolean(f.simulation);
+  const pluginRoot = realpathSync(path.resolve(f['plugin-root'] || PLUGIN_ROOT));
+  const home = path.resolve(o.home);
+  const paths = homePaths(home);
+  const refuse = (code, reason) => ({ ok: false, code, reason });
+  const notes = [];
+  if (f.premium && f['no-premium']) throw new UsageError('--premium and --no-premium exclude each other', 'learn start');
+
+  // Already on in this session (the learner typed the command twice): nothing to do.
+  if (existsSync(paths.db)) {
+    const ctx = makeCtx({ home, now: o.now });
+    try {
+      const open = ctx.db.prepare(`SELECT * FROM launches WHERE mode = 'in_session' AND session_id = ? AND closed_ms IS NULL AND expires_ms > ?
+                                   ORDER BY created_ms DESC LIMIT 1`).get(sid, ctx.now());
+      if (open) return { ok: true, already: true, launch_id: open.launch_id, simulation: Boolean(open.simulation), notes, home };
+    } finally { ctx.close(); }
+  }
+
+  // The fresh-session rule: nothing Claude said earlier in this session may carry answers into learn mode.
+  if (transcriptHasAssistantTurns(f.transcript)) {
+    return refuse('not_fresh', `learn mode starts only in a fresh session, before Claude has replied, so that nothing said or written earlier (for example code) can carry answers in. Start a new session or type /clear, then type ${LEARN_COMMAND} as your first message.`);
+  }
+
+  // Configuration: the upstream entry (or the mock in simulation).
+  let upstream;
+  if (sim) {
+    upstream = MOCK_UPSTREAM;
+    if (!existsSync(upstream)) return refuse('no_mock', `simulation needs the mock judge at ${upstream}, which this copy of the plugin does not include.`);
+  } else {
+    if (!f.upstream) return refuse('not_configured', `learn mode needs a LeetCode upstream server, and none is configured. ${CONFIGURE}`);
+    upstream = path.resolve(f.upstream);
+    if (!existsSync(upstream)) return refuse('not_configured', `the configured upstream entry ${upstream} does not exist. ${CONFIGURE}`);
+  }
+
+  // First run (or changed options): what learnctl init does, with the plugin's options.
+  let cfg;
+  try { cfg = readConfig(paths); } catch { return refuse('bad_config', `${paths.config} is not valid JSON; fix or remove it`); }
+  const firstRun = !existsSync(paths.db) || !cfg;
+  const want = { site: f.site ?? cfg?.site ?? 'global', lang: f.lang ?? cfg?.lang ?? 'python3', premium: f.premium ? true : f['no-premium'] ? false : Boolean(cfg?.premium) };
+  let runInit = firstRun;
+  if (!firstRun && !sim) {
+    const entryChanged = cfg.upstream_entry !== upstream;
+    const optsChanged = want.site !== cfg.site || want.lang !== cfg.lang || want.premium !== Boolean(cfg.premium);
+    if (!entryChanged) {
+      // The same entry is never silently re-pinned: a changed tree is refused, as learnctl study refuses it.
+      const problem = pinnedUpstreamProblem(cfg);
+      if (problem) return refuse('upstream_pin', `refusing to start: ${problem}`);
+    }
+    runInit = entryChanged || optsChanged;
+    if (entryChanged) notes.push(`pinned the upstream entry from the plugin options: ${upstream}`);
+  }
+  if (runInit) {
+    try {
+      await cmdInit({ ...o, command: 'init', flags: { upstream, site: want.site, lang: want.lang, [want.premium ? 'premium' : 'no-premium']: true } });
+    } catch (e) {
+      if (e instanceof Fail || e instanceof UsageError) return refuse('init_failed', e.message);
+      throw e;
+    }
+    if (firstRun) notes.push(`created the learner home at ${home} (state.db, catalog, config)`);
+  }
+  if (!sim) {
+    const problem = pinnedUpstreamProblem(readConfig(paths));
+    if (problem) return refuse('upstream_pin', `refusing to start: ${problem}`);
+  }
+
+  // The catalog must be audited outside simulation. First activation applies the shipped core from its model review.
+  let audited;
+  {
+    const ctx = makeCtx({ home, now: o.now });
+    let core;
+    try {
+      audited = Boolean(catalogStatus(ctx.db)?.audited);
+      core = pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
+    } finally { ctx.close(); }
+    if (!core && !audited) {
+      const id = await applyShippedCore(o);
+      if (id) notes.push(`applied the shipped core "${id}" from its model review: no person audited it, so evidence from it is provisional (learnctl core list shows it)`);
+      const c2 = makeCtx({ home, now: o.now });
+      try { audited = Boolean(catalogStatus(c2.db)?.audited); } finally { c2.close(); }
+    }
+  }
+  if (!audited && !sim) return refuse('unaudited', 'the catalog is not audited and no shipped core could be applied; see learnctl core list (or turn on the Simulation option to try the plugin).');
+
+  return withCtx(o, async (ctx) => {
+    const now = ctx.now();
+    // Sessions that ended without SessionEnd: close their episodes first (finalize --sweep).
+    for (const s of sweepTargets(ctx.db, now)) if (s !== sid) await finalizeOne(ctx, s, { reason: 'swept' });
+    const open = ctx.db.prepare('SELECT * FROM v_open_episode').get();
+    if (open && open.session_id !== sid) {
+      const live = ctx.db.prepare('SELECT 1 FROM launches WHERE session_id = ? AND closed_ms IS NULL AND expires_ms > ?').get(open.session_id, now);
+      return refuse('busy', live
+        ? 'another session is in learn mode with an open problem. Finish or park it there (or end that session), then start learn mode here.'
+        : `an episode of an earlier session (${open.session_id}) is still open. Close it with: learnctl finalize --session ${open.session_id}`);
+    }
+
+    const skillHash = treeHash(path.join(pluginRoot, 'skills'));
+    const oldSkill = getMeta(ctx.db, 'skill_version');
+    if (oldSkill !== skillHash) {
+      setMeta(ctx.db, 'skill_version', skillHash);
+      ev(ctx, 'skill_version_changed', { old_hash: oldSkill, new_hash: skillHash, changed_files: [] });
+    }
+    const launchId = uuid();
+    const expires = now + ctx.params.launch_ttl_hours * 3600_000;
+    ctx.db.prepare(`INSERT INTO launches (launch_id, created_ms, agent, model_id, plugin_version, skill_tree_hash, config_flags, plugin_root, expires_ms, simulation, mode, session_id)
+                    VALUES (?, ?, 'claude-code', ?, ?, ?, ?, ?, ?, ?, 'in_session', ?)`)
+      .run(launchId, now, f.model || 'default', pluginVersion(pluginRoot, VERSION), skillHash, JSON.stringify({}), pluginRoot, expires, sim ? 1 : 0, sid);
+    ev(ctx, 'session_started', {
+      agent: 'claude-code', plugin_version: VERSION, launch_id: launchId, source: 'learn_command', model: f.model ?? null,
+      transcript_path: f.transcript ?? null, enforcement: 'hooks', rebound: false, mode: 'in_session',
+    }, { session_id: sid });
+    const integrity = checkSkills(path.join(pluginRoot, 'skills'));
+    if (!integrity.ok) {
+      ev(ctx, 'protocol_drift', { mismatches: integrity.mismatches.slice(0, 20) }, { session_id: sid });
+      notes.push('protected skill text differs from the shipped version; this session is excluded from study data');
+    }
+    const core = pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
+    if (!sim && core?.human_audit === false && !notes.some((n) => n.includes('model review'))) notes.push(`core ${core.id} was reviewed by models, not by a person: evidence is provisional`);
+    mkdirSync(ctx.paths.workspace, { recursive: true, mode: 0o700 });
+    return { ok: true, launch_id: launchId, simulation: sim, first_run: firstRun, notes, home, workspace: ctx.paths.workspace, expires_ms: expires };
+  });
+}
+
+/** Print a learn result: one JSON line with --json, else short text. */
+async function runLearn(o, fn) {
+  const json = Boolean(o.flags.json);
+  const lines = [];
+  const prev = sink;
+  if (json) sink = lines;
+  let r;
+  try {
+    r = await fn(o);
+  } catch (e) {
+    if (!json) throw e;
+    r = { ok: false, code: e instanceof UsageError ? 'usage' : 'error', reason: e.message };
+  } finally {
+    sink = prev;
+  }
+  if (json) process.stdout.write(JSON.stringify(r) + '\n');
+  else if (r.ok) {
+    say(r.stopped === undefined ? `learn mode on in session ${o.flags.session} (launch ${r.launch_id}${r.already ? ', already on' : ''})` : r.stopped ? `learn mode stopped; ${r.closed_episodes} episode(s) closed` : 'learn mode was not on in that session');
+    for (const n of r.notes || []) say(`  ${n}`);
+  } else warn(`learnctl learn: ${r.reason}`);
+  return r.ok ? 0 : 1;
+}
+
+async function learnStop(o) {
+  if (!o.flags.session) throw new UsageError('--session ID is required', 'learn stop');
+  const sid = String(o.flags.session);
+  if (!existsSync(homePaths(o.home).db)) return { ok: true, stopped: false };
+  return withCtx(o, async (ctx) => {
+    const open = ctx.db.prepare(`SELECT launch_id FROM launches WHERE mode = 'in_session' AND session_id = ? AND closed_ms IS NULL`).all(sid);
+    if (!open.length) return { ok: true, stopped: false };
+    for (const l of open) ctx.db.prepare('UPDATE launches SET closed_ms = ? WHERE launch_id = ? AND closed_ms IS NULL').run(ctx.now(), l.launch_id);
+    const r = await finalizeOne(ctx, sid, { reason: 'learn_stop' });
+    return { ok: true, stopped: true, launch_ids: open.map((l) => l.launch_id), closed_episodes: r.closed.length };
+  });
+}
+
+// ------------------------------------------------------------------ finalize, due, map
+
+async function cmdFinalize(o) {
+  if (o.flags.session && o.flags.sweep) throw new UsageError('--session and --sweep exclude each other', 'finalize');
+  return withCtx(o, async (ctx) => {
+    if (o.flags.session) {
+      if (!sessionKnown(ctx.db, o.flags.session)) throw new Fail(`unknown session ${o.flags.session}`);
+      const r = await finalizeOne(ctx, o.flags.session);
+      say(`session ${r.session_id}: ${r.closed.length} episode(s) closed${r.ended_written ? '; session_ended recorded' : ''}${!r.closed.length && !r.ended_written ? ' (already final)' : ''}.`);
+      return 0;
+    }
+    const targets = sweepTargets(ctx.db, ctx.now());
+    let closed = 0;
+    for (const s of targets) closed += (await finalizeOne(ctx, s, { reason: 'swept' })).closed.length;
+    say(targets.length ? `swept ${targets.length} session(s); ${closed} episode(s) closed.` : 'nothing to finalize.');
+    return 0;
+  });
+}
+
+function cmdDue(o) {
+  return withCtx(o, (ctx) => {
+    const counts = dueCounts(ctx.db, ctx.now(), ctx);
+    say(dueLine(counts));
+    if (o.flags.notify) {
+      const r = notify(ctx.paths, counts, ctx.now(), o.env);
+      say(r.sent ? `notification sent (${r.reason}).` : `no notification: ${r.reason}.`);
+    }
+    return 0;
+  });
+}
+
+function cmdMap(o) {
+  return withCtx(o, (ctx) => {
+    const { db } = ctx;
+    const now = ctx.now();
+    const probe = db.prepare(`SELECT 1 FROM plan_items p JOIN launches l ON l.session_id = p.session_id
+                              WHERE l.closed_ms IS NULL AND l.expires_ms > ? AND p.mode = 'transfer' AND p.started_episode_id IS NULL AND p.superseded = 0 LIMIT 1`).get(now);
+    if (probe) throw new Fail('The running session has a transfer probe planned; open the map after it (the map would label it).');
+    const open = db.prepare('SELECT * FROM v_open_episode').get() || null;
+    const masked = open && (MASKED_MODES.has(open.mode) || open.format === 'check') && open.slug ? itemNodes(db, open.slug) : new Set();
+    if (open && open.format === 'check' && open.template_id) for (const n of templateById(db, open.template_id)?.nodes || []) masked.add(n);
+    const prev = db.prepare(`SELECT payload FROM events WHERE type = 'map_viewed' ORDER BY event_id DESC LIMIT 1`).get();
+    const dueChecks = dueCounts(db, now, ctx).checks;
+    const html = renderHtmlMap(db, { maskedNodes: masked, previousLevels: prev ? pj(prev.payload, {}).snapshot : undefined, dueChecks, nowMs: now });
+    const file = o.flags.out ? path.resolve(o.flags.out) : path.join(ctx.paths.map, 'index.html');
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, html);
+    ev(ctx, 'map_viewed', { view: 'html', after_self_assessment: false, nodes_shown_hash: sha256(html), snapshot: mapSnapshot(db) }, { actor: 'learner', capture: 'observed' });
+    say(file);
+    return 0;
+  });
+}
+
+// ------------------------------------------------------------------ doctor, maintenance, status
+
+function cmdDoctor(o) {
+  const r = doctor({ home: o.home, env: o.env, now: o.now });
+  for (const l of r.lines) say(`${l.level.padEnd(4)}  ${l.name}: ${l.evidence}`);
+  const n = (lv) => r.lines.filter((l) => l.level === lv).length;
+  say(`${n('PASS')} pass, ${n('WARN')} warn, ${n('FAIL')} fail`);
+  return r.failed ? 1 : 0;
+}
+
+function cmdRebuild(o) {
+  return withCtx(o, (ctx) => {
+    rebuild(ctx.db, ctx);
+    const n = ctx.db.prepare('SELECT COUNT(*) AS n FROM events').get().n;
+    say(`rebuilt projections from ${n} events; checksum ${derivedChecksum(ctx.db)}`);
+    return 0;
+  });
+}
+
+function cmdVerify(o) {
+  return withCtx(o, (ctx) => {
+    const r = replayDiff(ctx.db, ctx);
+    if (r.ok) say(`verify: OK (${r.events} events; checksum ${r.live})`);
+    else say(`verify: MISMATCH live ${r.live} != replay ${r.replay} over ${r.events} events (a projector bug; learnctl rebuild resets the live projections)`);
+    return r.ok ? 0 : 1;
+  }, { readOnly: true });
+}
+
+function cmdBackup(o) {
+  return withCtx(o, (ctx) => {
+    const r = backup(ctx.db, ctx.paths, ctx.now());
+    say(`backup: ${r.file}${r.removed.length ? ` (removed ${r.removed.length} old)` : ''}`);
+    return 0;
+  });
+}
+
+async function cmdTick(o) {
+  let rc = 0;
+  rc = Math.max(rc, cmdDue({ ...o, flags: { notify: true } }));
+  rc = Math.max(rc, await cmdFinalize({ ...o, flags: { sweep: true } }));
+  const paths = homePaths(o.home);
+  const newest = listBackups(paths).map((b) => b.mtimeMs).sort((a, b) => b - a)[0];
+  if (newest === undefined || o.now() - newest >= WEEK_MS) rc = Math.max(rc, cmdBackup(o));
+  else say('backup: newest is less than 7 days old.');
+  return rc;
+}
+
+function cmdStatus(o) {
+  return withCtx(o, (ctx) => {
+    const { db } = ctx;
+    const skills = db.prepare(`SELECT name, level, fragile FROM v_learner_summary WHERE level IS NOT NULL AND level != 'unseen'`).all();
+    const order = ['transferable', 'retained', 'learned', 'acquiring'];
+    if (!skills.length) say('Skills: no evidence yet.');
+    else {
+      say('Skills (from judged solves only):');
+      for (const lv of order) {
+        const s = skills.filter((x) => x.level === lv);
+        if (s.length) say(`  ${lv}: ${s.map((x) => x.name + (x.fragile ? ' (fragile)' : '')).join(', ')}`);
+      }
+    }
+    const nodes = db.prepare(`SELECT level, COUNT(*) AS n FROM kc_state WHERE level != 'unseen' GROUP BY level`).all();
+    if (nodes.length) say(`Map nodes: ${nodes.map((r) => `${r.level} ${r.n}`).join(', ')}`);
+    say(dueLine(dueCounts(db, ctx.now(), ctx)));
+    const c = catalogStatus(db);
+    say(`Catalog: ${c ? `${c.catalog_version}, ${c.audited ? 'audited' : 'NOT audited'}` : 'not installed'}`);
+    return 0;
+  }, { readOnly: true });
+}
+
+function cmdSkillsStatus(o) {
+  const roots = [['plugin', SKILLS_DIR]];
+  const p = homePaths(o.home);
+  if (existsSync(p.db)) {
+    withCtx(o, (ctx) => {
+      const l = ctx.db.prepare('SELECT plugin_root FROM launches ORDER BY created_ms DESC LIMIT 1').get();
+      if (l && existsSync(path.join(l.plugin_root, 'skills'))) roots.push(['newest launch copy', path.join(l.plugin_root, 'skills')]);
+    }, { readOnly: true });
+  }
+  let ok = true;
+  for (const [label, dir] of roots) {
+    const r = checkSkills(dir);
+    ok = ok && r.ok;
+    say(`${r.ok ? 'OK  ' : 'DRIFT'} ${label}: ${r.checked} protected blocks checked${r.ok ? '' : `; ${r.mismatches.join('; ')}`} (${dir})`);
+  }
+  return ok ? 0 : 1;
+}
+
+function notInV1(o) {
+  say(`learnctl ${o.command}: not in v1. The governed self-update, export and purge paths are designed (DESIGN.md §3.6, §3.7) but not implemented yet.`);
+  return 0;
+}
+
+const HANDLERS = {
+  init: cmdInit,
+  'auth set': cmdAuthSet,
+  'auth check': cmdAuthCheck,
+  'catalog build': cmdCatalogBuild,
+  'catalog audit': cmdCatalogAudit,
+  'catalog status': cmdCatalogStatus,
+  'core list': cmdCoreList,
+  'core show': cmdCoreShow,
+  'core apply': cmdCoreApply,
+  report: cmdReport,
+  study: cmdStudy,
+  'learn start': (o) => runLearn(o, learnStart),
+  'learn stop': (o) => runLearn(o, learnStop),
+  finalize: cmdFinalize,
+  due: cmdDue,
+  map: cmdMap,
+  doctor: cmdDoctor,
+  rebuild: cmdRebuild,
+  verify: cmdVerify,
+  backup: cmdBackup,
+  tick: cmdTick,
+  status: cmdStatus,
+  'skills status': cmdSkillsStatus,
+};
+
+// ------------------------------------------------------------------ main
+
+async function main(argv, env) {
+  let p;
+  try {
+    p = parse(argv);
+  } catch (e) {
+    if (e instanceof UsageError) {
+      warn(`learnctl: ${e.message}`);
+      warn(e.command ? commandHelp(e.command) : topHelp());
+      return 2;
+    }
+    throw e;
+  }
+  if (!p.command) { say(topHelp()); return 0; }
+  if (p.help) { say(commandHelp(p.command)); return 0; }
+  const o = { command: p.command, flags: p.flags, env, now: clock(env), home: p.flags.home ? path.resolve(p.flags.home) : learnHome(env) };
+  if (COMMANDS[p.command].notInV1) return notInV1(o);
+  try {
+    return await HANDLERS[p.command](o);
+  } catch (e) {
+    if (e instanceof UsageError) {
+      warn(`learnctl: ${e.message}`);
+      warn(commandHelp(e.command || p.command));
+      return 2;
+    }
+    if (e instanceof Fail) { warn(e.message); return 1; }
+    warn(`learnctl ${p.command}: ${e.message}`);
+    if (env.LEARNCTL_DEBUG) warn(e.stack);
+    return 1;
+  }
+}
+
+main(process.argv.slice(2), process.env).then((code) => { process.exitCode = code; }, (e) => {
+  warn(`learnctl: ${e.message}`);
+  process.exitCode = 1;
+});

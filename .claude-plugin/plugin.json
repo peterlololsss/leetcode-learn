@@ -1,0 +1,64 @@
+{
+  "name": "leetcode-learn",
+  "displayName": "LeetCode Learn",
+  "version": "0.2.0",
+  "description": "Evidence-based LeetCode tutoring: attempt-first episodes, learner-initiated hint ladder, spaced cold re-solves and unlabelled transfer probes, judged through a guarded tutor MCP proxy. Type /leetcode-learn:learn at the start of a fresh session to turn learn mode on (hook-enforced: only reading files and the tutor work until /leetcode-learn:learn stop); `learnctl study` is the strict, isolated mode.",
+  "author": {
+    "name": "leetcode-learn maintainers"
+  },
+  "license": "MIT",
+  "keywords": [
+    "leetcode",
+    "learning",
+    "spaced-repetition",
+    "tutor"
+  ],
+  "network": {
+    "hosts": [
+      "leetcode.com",
+      "leetcode.cn"
+    ]
+  },
+  "userConfig": {
+    "upstream_entry": {
+      "type": "file",
+      "title": "Upstream LeetCode MCP server",
+      "description": "Path to build/index.js of a local build of jinzcdev/leetcode-mcp-server (v1.4.0 or v1.5.x). Needed for real practice (not for Simulation). The tutor runs it as its own child; learn mode pins its tree hash the first time and refuses a changed tree."
+    },
+    "leetcode_session": {
+      "type": "string",
+      "title": "LeetCode session cookie",
+      "description": "Optional. Your LEETCODE_SESSION cookie, kept in the secure credential store and passed only into the upstream server's environment. Leave empty to use the one `learnctl auth set` stored in the OS keychain.",
+      "sensitive": true,
+      "default": ""
+    },
+    "site": {
+      "type": "string",
+      "title": "LeetCode site",
+      "description": "global (leetcode.com) or cn (leetcode.cn).",
+      "options": [
+        "global",
+        "cn"
+      ],
+      "default": "global"
+    },
+    "language": {
+      "type": "string",
+      "title": "Solution language",
+      "description": "LeetCode language slug you solve in, such as python3 (approach attribution reads Python only).",
+      "default": "python3"
+    },
+    "premium": {
+      "type": "boolean",
+      "title": "LeetCode Premium",
+      "description": "Turn on if your account has Premium, so premium problems can be planned.",
+      "default": false
+    },
+    "simulation": {
+      "type": "boolean",
+      "title": "Simulation (mock judge)",
+      "description": "Tier 0 simulation: use the mock judge shipped with the plugin instead of LeetCode. Nothing from it is study data.",
+      "default": false
+    }
+  }
+}

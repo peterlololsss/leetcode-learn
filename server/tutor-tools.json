@@ -1,0 +1,436 @@
+{
+  "server": "tutor",
+  "version": "0.1.0",
+  "notes": [
+    "Spec file, not loaded by any client: MCP tool definitions for the tutor proxy, with vendor fields x-guards / x-upstream / x-events documenting enforcement.",
+    "Every tool accepts an optional _attest object injected by the tutor-attest PreToolUse hook. Calls without a valid nonce still work, but every event they write has attested=0 and can never satisfy a mastery gate.",
+    "Every result is {ok, phase, allowed_next[], ...}. Guard failures return {ok:false, code, reason, phase, allowed_next} with isError:true.",
+    "run and submit take NO code argument: the tutor reads $LEARN_HOME/workspace/<episode_id>/solution.<ext> itself and sends it verbatim. The agent may read the workspace but has no write tools in learner sessions, so no agent-written file can sit next to the learner's code.",
+    "Every refused call writes guard_denied {guard, reason}, which feeds the fidelity audits that drive governed self-update.",
+    "The upstream LeetCode server (jinzcdev v1.5.1) is a stdio child of the tutor; only the calls named in x-upstream are ever made.",
+    "Learner sessions expose NO write, shell, web or subagent tools to the agent (Claude Code: --tools \"Read,Glob,Grep,Skill\" + Read-deny outside the workspace). Authorship and the integrity of state.db therefore rest on capability removal, not on hooks. v1 targets Claude Code only; the Codex port is deferred (skeleton/deferred/codex/).",
+    "Leak audit scope: every assistant text block AND every tool-call input of the turn (Stop hook), re-run over the whole episode span from the transcript before close_episode computes provenance.",
+    "Knowledge graph (KNOWLEDGE.md): the catalog's typed graph (kc, kc_edge, item_approach, approach_kc, item_transform, check_template) is DOMAIN-only. Tools read it to choose items and checks, attribute approaches, select teaching content and render the map. No tool lets the model write a node, an edge, an approach mapping or a node state.",
+    "Masking: while a masked episode is open (diagnostic, retrieval, transfer, or a classify check), no tool result names the nodes its item maps to. session_plan(view=map) is refused while any planned transfer probe of the session is unstarted, and the plan view never names the nodes of due checks.",
+    "Structure chooses, evidence decides: only live hard requires edges (the 12 audited-or-curricular skill edges until the catalog audit) change what is planned; only judge verdicts attributed by code change a level. Checks give badges, never levels. Learner links, self-assessments and hypotheses never change a level.",
+    "Attribution (KNOWLEDGE.md §4.1) uses the submitted file alone, never the learner's plan: features of reachable code (Python in v1), non-empty signatures, intersection when several approaches match, and no credit on UNKNOWN unless a person audited the item's approach list as complete. Outside Tier 0 simulation, only audited items (v_item_approach_live) can give credit, and learnctl refuses an unaudited catalog."
+  ],
+  "attestSchema": {
+    "type": "object",
+    "properties": {
+      "session_id": {
+        "type": "string"
+      },
+      "tool_use_id": {
+        "type": "string"
+      },
+      "nonce": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "session_id",
+      "tool_use_id",
+      "nonce"
+    ],
+    "additionalProperties": false,
+    "description": "Optional, and never written by you: the plugin's PreToolUse hook adds it to every tutor call. Call the tool without it."
+  },
+  "tools": [
+    {
+      "name": "session_plan",
+      "description": "Today's plan, computed by code: the open episode first; then transfer probes (before any same-skill content this session); then due re-tests; then at most one integrity probe (fragile skill or open hypothesis); then new learning. Items are opaque planned_item_ids: no titles, modes or patterns. Also returns the evidence-derived learner summary. A learner's explicit deferral (a defer_requested token written by the hook) moves new learning ahead and is logged. view=map returns the evidence-derived personal map as text: per area, node levels (from solves) with check badges, the outer fringe (techniques ready to learn), the count of due checks, the learner's own links, and what changed since the last view. It is refused while any planned transfer probe of this session is unstarted ('after today's first problems'). At the first map view of a review cycle the result first asks the learner, from memory, which recently practised topics are solid; pass their words as self_assessment, and the map comes back with the differences. The HTML map is rendered outside the session by `learnctl map`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "budget_min": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 240,
+            "default": 50
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "map"
+            ],
+            "default": "plan"
+          },
+          "self_assessment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The learner's own words (or their 'skip'), given before the map is shown. Verbatim rule as in record."
+          }
+        },
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "view=map refused while a planned transfer probe of this session is unstarted",
+        "the plan view gives due checks as a count, never by node",
+        "self_assessment must match a learner_message (verbatim rule); it is calibration only and never enters mastery"
+      ],
+      "x-upstream": [
+        "get_user_status (once per session: isSignedIn)",
+        "get_problem_progress (incremental prior-exposure import)"
+      ],
+      "x-events": [
+        "history_imported (only when new slugs appear)",
+        "self_assessment (view=map)",
+        "map_viewed {view, after_self_assessment}"
+      ]
+    },
+    {
+      "name": "start_episode",
+      "description": "Open the next planned item. The mode (diagnostic, acquisition, retrieval, transfer) and format (solve, recall or check) are looked up server-side from the plan, so neither the tool call nor its arguments reveal that an item is a probe. Masked modes return a sanitized statement: no tags, similar questions, hints, difficulty or pattern-naming title. A titleSlug is accepted only for learner-chosen acquisition. A check-format item (mode retrieval) is a short code-graded task generated from a catalog template and a seed: trace a structure's state, name the structure for an operation profile, or give a counterexample to a flawed procedure. Its answer key stays in the tutor, and it gives badges, never levels. An acquisition item may carry goal=optimize: the learner has an accepted slower approach on that item and now derives the faster one; the offer says only that a faster approach exists.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "A planned_item_id from session_plan, or a titleSlug (learner-chosen acquisition only)."
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "one open episode at a time",
+        "mode and format come from the plan entry, never from the caller; a titleSlug always means acquisition",
+        "refuse premium items unless leetcode_premium (isPaidOnly from problem://; content:null fallback)",
+        "refuse items not confirmed in the public problem set or first seen < 48 h ago (CONTEST_LOCK)",
+        "acquisition/transfer/diagnostic items must be unseen: no exposure row, including LeetCode history",
+        "transfer items must come from an audited catalog row with no content/signature leak flag",
+        "viability for rule R-PSI is computed in code: a first step counts as viable iff the learner's verbatim plan names a lexicon term of the target skill, or a diagnostic run/submit passed >= 1 test",
+        "check instances are a pure function of (template, seed); the prompt never contains the answer; an instance or classify key whose answer was shown in the last 14 days is never re-issued",
+        "goal=optimize is the one exception to the unseen rule: only for an item with an item_transform whose from_approach equals the learner's attributed approach on it; if the to_approach was ever shown on that item (contrast, reveal, L2+ hint), the episode's provenance is assisted(contrast) and earns no optimize evidence",
+        "a transfer probe may start only before any other episode, check or map view in the session"
+      ],
+      "x-entry-scaffold": "Rule R-PSI, computed in code from the learner's state on the item's primary skill: no viable first step on record (skill unseen, or the last first-step probe was non-viable) -> e0 = L4 (two subgoal-labelled worked examples of OTHER items, a mapping question, then the principle); previous episode on the skill ended in reveal/abandon -> e0 = L3 (subgoal skeleton); otherwise e0 = L0. Fading: after an AC with no help beyond e0, the next item of the skill starts one rung lower; after a reveal or abandonment, one rung higher. e0 counts toward k_granted, so a scaffolded solve is hinted:e0, never independent. The scaffold content is withheld until record(kind=plan) so commitment precedes all help.",
+      "x-upstream": [
+        "resources/read problem://{slug}"
+      ],
+      "x-events": [
+        "episode_started {mode, format, goal(solve|optimize), template_id+seed (check), sanitized, labels_shown, e0, time_box_s, workspace_path, pred{p, ...}, interleaved, plan_reason}"
+      ]
+    },
+    {
+      "name": "record",
+      "description": "Record the learner's own words: their plan and confidence before any hint, their predicted cause after a failed submit, their explanation after AC, their restatement after a reveal or leak, their answer to a recall item or a check, or the link they see, from memory, between this problem and earlier problems or ideas. Pass the learner's text exactly as they typed it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "failure_prediction",
+              "self_explanation",
+              "restatement",
+              "recall_answer",
+              "link",
+              "check_answer",
+              "check_dispute"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Probability (0-1) the learner gave for solving independently within the time box. Required for kind=plan; must be parseable from the same matched learner message (e.g. '70%'), otherwise refused."
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          }
+        },
+        "required": [
+          "episode_id",
+          "kind",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "phase-legal only: plan in PRESENTED; failure_prediction in FAILURE_ANALYSIS; self_explanation in CONSOLIDATING, REVEALED or ANSWERED; restatement in any open phase; recall_answer in a recall-format episode; check_answer in a check-format episode in PRESENTED; check_dispute in ANSWERED; link in CONSOLIDATING only, after the first self_explanation (never in REVEALED, which follows a shown solution)",
+        "text must match (normalized token overlap >= 0.8, or exact quote) a learner_message captured by the UserPromptSubmit hook since the phase began; otherwise stored with verbatim=false and never treated as the learner's",
+        "confidence must be parsed from that same learner message; a model-supplied number that does not appear there is refused",
+        "recall_answer: code maps the learner's verbatim text to a pattern through the skill lexicons; recall is scheduling-only evidence (never ability or ladder)",
+        "check_answer: one graded answer per instance (the first parseable one; later answers are stored ungraded). An ambiguous parse is returned for a single answer without grading. A classify answer naming more than one non-equivalent node is wrong unless the key is itself a set, matched exactly. No partial credit. An unmatched answer is refused",
+        "link: code parses node aliases (en/zh) and item titles out of the learner's verbatim words into learner_link rows with status supported or unsupported (catalog, at record time). Never evidence, never a trigger. A named item the learner has not been exposed to gets an item_exposure row (named_in_link) and leaves the unseen pools; for such items the feedback is only 'noted'"
+      ],
+      "x-releases": [
+        "kind=plan with e0 > 0: the result carries the entry scaffold (L3 skeleton or L4 worked examples) and hint_given{rung: e0, source: entry_scaffold} is written",
+        "kind=failure_prediction: the result carries the failing input, expected and actual output that submit withheld",
+        "kind=self_explanation (first one, acquisition): the result carries a contrast approach for the consolidation comparison, never the to_approach of an item transform from the learner's attributed approach; in that case it carries a different alternative or none, and close_episode offers an optimize follow-up instead",
+        "kind=recall_answer: code scores the pattern parsed from the learner's text against the item's primary skill; the result only adjusts the next re-test interval",
+        "kind=check_answer: the result carries correct/incorrect, the expected answer, and the catalog's one-line rule the check targets (an invariant, a cost, a discriminator)",
+        "kind=link: for each parsed link, supported or unsupported, with the shared structure in one sentence when supported; 'noted' only, when the link names an item the learner has not been exposed to"
+      ],
+      "x-upstream": [],
+      "x-events": [
+        "commitment (+confidence)",
+        "hint_given (entry scaffold)",
+        "explanation {kind}",
+        "recall_answer",
+        "guard_denied (on refusal)",
+        "check_answer {template_id, seed, parsed_answer, correct}",
+        "link_recorded {link_id, from_ref, to_refs}"
+      ]
+    },
+    {
+      "name": "request_hint",
+      "description": "Give the next hint rung. Only after the learner asked for a hint; pass what they said they tried.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string"
+          },
+          "tried": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          }
+        },
+        "required": [
+          "episode_id",
+          "tried"
+        ],
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "an unconsumed hint_requested token (written only by the UserPromptSubmit hook from a learner prompt) from the current or previous learner turn",
+        "a commitment exists",
+        "exactly one rung above the last granted rung",
+        "per-rung precondition: minimum delay since the last rung and/or a failed run/submit since it (values in the protocol params)",
+        "tried must match learner text (same verbatim rule as record)",
+        "L5 (reveal) is unreachable here"
+      ],
+      "x-upstream": [
+        "official hint text from the cached problem:// object, where one exists for the rung"
+      ],
+      "x-events": [
+        "hint_given {rung, source: official|rung_spec, sibling_slug (rung 4)}"
+      ]
+    },
+    {
+      "name": "run",
+      "description": "Run the learner's workspace file on sample tests or a custom input.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          }
+        },
+        "required": [
+          "episode_id"
+        ],
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "a commitment exists",
+        "rate limit (<= 1 judge call / 5 s)",
+        "file non-empty"
+      ],
+      "x-upstream": [
+        "run_code(titleSlug, lang, typedCode = file bytes, dataInput, timeoutMs = 60000)"
+      ],
+      "x-events": [
+        "run_result {verdict, ws_sha256, custom_input}"
+      ]
+    },
+    {
+      "name": "submit",
+      "description": "Submit the learner's workspace file for official judging. Creates real submission history on the learner's account; the host asks the learner to confirm. On a failed verdict the result gives only the verdict class and passed/total: the failing input, expected and actual output are withheld until the learner's predicted cause is recorded with record(kind=failure_prediction).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string"
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          }
+        },
+        "required": [
+          "episode_id"
+        ],
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "a commitment exists",
+        "host-level learner confirmation (Claude Code ask rule)",
+        "rate limit (<= 1 judge call / 5 s, <= 30 submits / hour); never auto-retried",
+        "refuses a file byte-identical to the previous submission",
+        "refused in FAILURE_ANALYSIS until record(kind=failure_prediction) exists",
+        "provenance snapshot: winnowing containment >= 0.5 of the file in code the assistant emitted this episode marks the attempt assisted(agent_code); the agent has no write tools, so copying from chat is the only route",
+        "every judged submission (AC or not) is attributed by code from the file alone: features of code reachable from the entry method (unused imports ignored; Python in v1), matched against non-empty signatures of the item's live approaches. One match: its laddered core nodes and its one skill are credited. Several: only the intersection of their core nodes, and no skill unless they share it. None: UNKNOWN, no credit, unless a person audited the item's approach list as complete (then the intersection over approaches with passes != false)",
+        "refused after the first AC of the episode: a later submit needs a new episode (e.g. a goal=optimize follow-up)"
+      ],
+      "x-upstream": [
+        "submit_solution(titleSlug, lang, typedCode = file bytes, timeoutMs = 90000)",
+        "get_problem_submission_report(id) to reconcile a PENDING verdict"
+      ],
+      "x-events": [
+        "submission {verdict, passed, total, failing_case_digest, error_class, perf, ws_sha256, provenance_snapshot, submission_id}",
+        "approach_attributed {submission_ref, extractor_version, features, approach_id|UNKNOWN, credited_nodes, credited_skill} (every judged submission)"
+      ]
+    },
+    {
+      "name": "reveal",
+      "description": "Bottom-out: show a reference solution after the learner explicitly asked for it. The episode then closes as a worked-example study and the item comes back as a delayed cold re-solve.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string"
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          }
+        },
+        "required": [
+          "episode_id"
+        ],
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "an unconsumed reveal_requested token (hook-written from a learner prompt)",
+        ">= 1 failed submit of a file that compiles and differs from the starter snippet, OR the time box has elapsed",
+        "host-level learner confirmation"
+      ],
+      "x-upstream": [
+        "list_problem_solutions(questionSlug, orderBy=MOST_VOTES, tagSlugs=[lang], limit=3)",
+        "get_problem_solution(topicId)"
+      ],
+      "x-events": [
+        "reveal {topic_id only; no solution text stored}"
+      ]
+    },
+    {
+      "name": "close_episode",
+      "description": "Close the open episode. Provenance, ability update, card grade, ladder changes and node-level changes on the personal map are computed by code from the episode's events and returned for display.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ac",
+              "answered",
+              "revealed",
+              "parked",
+              "seen_before",
+              "no_first_step",
+              "timeout"
+            ]
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          }
+        },
+        "required": [
+          "episode_id",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "reason=ac requires an AC submission in this episode, or a recorded recall_answer in a recall-format episode; reason=answered requires a graded check_answer in a check-format episode",
+        "parked requires an unconsumed abandon_requested token (hook-written from a learner prompt); seen_before requires the learner's own message saying so; no_first_step is for diagnostic episodes only; timeout only after the time box elapsed on the tutor clock. 'abandoned' is written only by the clock or finalize (INV-18)",
+        "the model cannot supply provenance or mastery values",
+        "acquisition AC with no recorded self_explanation closes as solved_unconsolidated (first re-test comes sooner); provenance unaffected",
+        "skill-level ladder credit is the attributed approach's one skill (credited_skill), never the item's label",
+        "node levels (technique, ds, transform) use the INV-12 gates verbatim, from attributed solves only; diagnostic episodes never count toward transferable; checks give badges only",
+        "transform credit: optimize evidence only when the learner's attributed approaches on the item moved from from_approach to to_approach (a TLE then an AC in one episode, or a goal=optimize episode) and the to_approach was never shown on that item; a first-try independent AC with the faster approach on an unseen item counts as a solve for it",
+        "lapses come only from judged outcomes (a failed timed attempt, a timeout, a reveal) in retrieval or transfer mode, or on nodes already learned; parked, seen_before and no_first_step are never lapses"
+      ],
+      "x-upstream": [],
+      "x-events": [
+        "episode_closed {reason, provenance (computed), x, w, grade, ladder_delta, approach_id, credited_nodes, node_deltas, follow_up (e.g. an optimize episode)}"
+      ]
+    },
+    {
+      "name": "note_hypothesis",
+      "description": "Note an unverified diagnosis (a suspected misconception, an explanation that sounded fluent but is unproven, or a suspected prerequisite gap). It only schedules a probe; it is never evidence of mastery and expires after 14 days.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "A catalog node id: 'skill.<id>' or any KC (e.g. 'ds.binary-heap', 'xf.memo-to-tabulation')."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "misconception",
+              "fluency_unverified",
+              "prereq_gap"
+            ]
+          },
+          "statement": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 280
+          },
+          "cites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "event_uuids; a misconception must cite a failing submission or an incorrect check_answer"
+          },
+          "_attest": {
+            "$ref": "#/attestSchema"
+          }
+        },
+        "required": [
+          "node",
+          "kind",
+          "statement"
+        ],
+        "additionalProperties": false
+      },
+      "x-guards": [
+        "misconception requires a cited failing submission or incorrect check_answer",
+        "read only by the planner; projectors for ability, ladder and cards never read hypotheses",
+        "the planner, not the model, chooses any probe (an unseen item or a check template on that node; never transfer-reserve)"
+      ],
+      "x-upstream": [],
+      "x-events": [
+        "hypothesis_noted {hyp_id, node_id, expires_ms}"
+      ]
+    }
+  ]
+}

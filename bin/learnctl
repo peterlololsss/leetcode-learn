@@ -1,0 +1,6 @@
+#!/bin/sh
+# learnctl from the installed plugin. A plugin's bin/ is on the Bash tool's PATH while the plugin is enabled, so the
+# plugin's maintenance skills (/leetcode-learn:report, :map, :doctor) can run it. The learner home is $LEARN_HOME,
+# else $CLAUDE_PLUGIN_DATA (those skills pass it), else ~/.leetcode-learn.
+here=$(cd "$(dirname "$0")" && pwd -P)
+exec node "$here/../dist/learnctl.js" "$@"

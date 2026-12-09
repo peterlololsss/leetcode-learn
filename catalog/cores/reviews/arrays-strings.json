@@ -1,0 +1,117 @@
+{
+  "core": "arrays-strings",
+  "kind": "model_review",
+  "human_audit": false,
+  "reviewed_on": "2026-12-07",
+  "core_sha256": "3ee0dc7529ad31a663d598f48d644401f3581de059c3c5ab12b5af565343612e",
+  "packet_sha256": "bf0e81ba4268f6c1d742ae68a14c89429520119d0cd2841e67e6cdd6e0d4bcfd",
+  "reviewers": [
+    {
+      "role": "independent review of every row: round 2 and the final check",
+      "model": "claude-fable-5-2"
+    },
+    {
+      "role": "round-3 review of 11 techniques when Fable was unavailable",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "role": "verification of every round-2 and round-3 finding and of every blocker or major finding in the final check",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "role": "measurement: worked examples retested against the real problems; community solutions attributed",
+      "model": "claude-sonnet-5-5"
+    }
+  ],
+  "authors": [
+    {
+      "role": "original items, rung-1 hints and worked examples",
+      "model": "claude-sonnet-5-5"
+    },
+    {
+      "role": "fixes (catalog fragments, extractor, planner, checks)",
+      "model": "claude-opus-5-5 and claude-sonnet-5-5"
+    },
+    {
+      "role": "lead: decisions, merges and final fixes",
+      "model": "claude-opus-5-5"
+    }
+  ],
+  "checks": [
+    "validate_catalog.py (rules R1-R20) and learnctl core validation",
+    "every worked example retested against a brute force written from the real LeetCode statement, on random inputs (final check: 104 runs, 0 failures)",
+    "subgoal comments, not_for and showable examples checked for every practice item",
+    "every rung-1 hint passes the tutor's rung-1 rule",
+    "community solutions of every item attributed with the plugin's own extractor",
+    "check templates instantiated over seeds and their graders probed with valid and invalid answers",
+    "Tier 0 attribution sets re-measured after every extractor or catalog change"
+  ],
+  "findings": {
+    "round2_total": 250,
+    "round2_blocker": 14,
+    "round2_major": 79,
+    "round2_minor": 157,
+    "round2_refuted": 0,
+    "round3_round2_fixed": 227,
+    "round3_round2_partly": 13,
+    "round3_round2_superseded": 11,
+    "round3_round2_rightly_not_applied": 13,
+    "round3_new": 49,
+    "round3_new_major": 13,
+    "round3_refuted": 1,
+    "final_total": 58,
+    "final_blocker": 0,
+    "final_major": 11,
+    "final_minor": 47,
+    "final_major_fixed": 10,
+    "final_major_partly_fixed": 1,
+    "final_minor_fixed": 23
+  },
+  "measurements": {
+    "extractor_version": "py-ast-8",
+    "tier0_wrong_rate_round3_set": 0.03,
+    "tier0_wrong_rate_round2_set": 0.04,
+    "tier0_target": 0.05
+  },
+  "evidence": "skeleton/eval/core-review/",
+  "limits": [
+    "No person audited this core. Models reviewed it; a person who can solve these problems may still find errors the models missed.",
+    "Counterexample badges are weak evidence: an input written without understanding passes the three counterexample checks 40 to 81% of the time.",
+    "Three techniques (binary-search-rotated, canonical-key-grouping, two-pointers-same-direction) have only one item that can credit them, so they stay at most 'acquiring' on the map ('learned' needs independent solves of two items, one of them Medium); this says nothing about the learner.",
+    "A placement item the learner solves does not come back as practice, so a learner who solves the Easy placement item of sliding-window, prefix-sum, binary-search or stack starts scaffolded practice in that skill at Medium. In the plan that contains a skill's placement, that skill's practice choice is also a Medium until the plan is rebuilt.",
+    "Transfer reserves are offered as soon as their own skill is learned, not once three skills are learned, so the two reserves of hashing and of two-pointers are used before they can count toward 'transferable'; these two skills stay at 'retained' at most.",
+    "search-in-rotated-sorted-array: a solution that finds the pivot with a linear scan and then binary-searches is still credited as the rotated technique when its scan is written with zip, next(), reversed(range(...)) or a length variable minus a constant.",
+    "search-in-rotated-sorted-array: these accepted solutions are left UNKNOWN with no credit: sorting a copy and then calling bisect or running a binary search on it; a value-to-index dict lookup; a scan from both ends; and a recursion that searches both halves. A recursive binary search written with // is attributed to the rotated approach.",
+    "first-bad-version, one of the two binary-search transfer reserves, is close to the first-true template of the binary-search-bounds worked examples, so a success on it is weaker evidence of transfer than reserve successes in other skills.",
+    "successful-pairs-of-spells-and-potions, the other binary-search reserve, also passes with a sort-and-sweep solution, which is attributed to sort-sweep and credits two-pointers, not binary-search; such a solve uses up the reserve without binary-search evidence.",
+    "search-insert-position is the bare lower-bound function contained in we.binary-search-bounds.1, so a learner who studied that example may solve it from recall, and it adds little to binary-search learned-level evidence.",
+    "first-unique-character-in-a-string: a count kept in a dict through an update the extractor does not recognise as a counter (k = d.get(c, 0) then d[c] = k + 1, and similar spellings), or a dict filled with s.count(c) per letter, attributes to index-map: it earns hashing credit on tech.hash-seen-lookup and ds.hash-map, not on tech.frequency-count. The same temp-variable spellings are UNKNOWN on valid-anagram.",
+    "first-unique-character-in-a-string: a per-letter s.find(c) == s.rfind(c) test is credited as frequency counting (tech.frequency-count) although it keeps no counts.",
+    "isomorphic-strings: a correct solve without a dictionary or set is credited only when the extractor reports linear_scan; a loop over zip(s, t) or enumerate(zip(s, t)) that fills code-indexed arrays, and the str.translate / str.maketrans form, stay UNKNOWN (no credit). The pattern-no-dict and two-arrays approaches share one signature, so a solve matching both is AMBIGUOUS with no node credit.",
+    "pairs-of-songs-with-total-durations-divisible-by-60: a count-everything-then-combine solution that counts with a membership guard (if r in cnt: cnt[r] += 1, else cnt[r] = 1) attributes to remainder-lookup and credits tech.hash-seen-lookup instead of tech.frequency-count; the hashing skill credit is right.",
+    "contiguous-array: a correct solution that keeps first indices in an offset list (size 2n + 1) instead of a dict attributes UNKNOWN and earns no credit. subarray-sum-equals-k: a slow solution whose inner loop is hidden in itertools.accumulate and list.count attributes UNKNOWN rather than brute, so no optimize follow-up is offered.",
+    "range-sum-query-immutable is the canonical base case of tech.prefix-range-sum: its invariant (shown as the e0 = 4 principle and the rung-2 hint) and we.3 contain the prefix build, so for a learner with e0 = 4 this Easy item is mostly guided reproduction.",
+    "range-sum-query-immutable: a per-query while-loop sum (i = left; while i <= right: total += self.nums[i]; i += 1) extracts no feature and is UNKNOWN, so that solve gets no contrast and no optimize follow-up; for-loop and sum() forms are named as the weak loop approach. A Fenwick-tree solution is UNKNOWN (no credit).",
+    "trapping-rain-water: left and right maxima filled in place on copies of the input (lm = height[:]; lm[i] = max(lm[i], lm[i - 1])) extract dp_array, not prefix_array, and are UNKNOWN (no credit).",
+    "product-of-array-except-self: prefix and suffix products multiplied in place on copies of the input (pre = nums[:]; pre[i] *= pre[i - 1]) extract dp_array and are UNKNOWN (no credit). Division solutions, which the statement forbids, are UNKNOWN in the total-product form, but a rolling-division form (cur = cur * nums[i - 1] // nums[i]) is credited as prefix-suffix and tech.prefix-range-sum.",
+    "matrix-block-sum: prefix sums per row with each block added row by row, or a row prefix pass followed by a column pass on the segment totals, attribute to the weak loop approach with no node and no skill credit, although this is the prefix-sum transfer reserve.",
+    "A 2-D prefix table built through a local row name, with appended rows, in a dict keyed by (i, j), or unpadded with a local accumulator, and an in-place row pass (for row in matrix: row[j] += row[j - 1]), gets no credit and is recorded as the brute-force loop approach, so an optimize follow-up may be offered for an idea the learner already used; a table built by zipping accumulated rows is credited as per-row prefix sums (tech.prefix-range-sum).",
+    "range-sum-query-2d-immutable: a Fenwick-tree solution is credited ds.fenwick-tree, not a prefix-sum technique, and gives no evidence for xf.repeated-range-sum-to-prefix; a per-row prefix solution whose file also contains an integer bit operation is credited ds.fenwick-tree as well.",
+    "car-pooling: after an accepted solution that adds passengers stop by stop, the contrast is the sorted-event sweep, which shares with the difference array the idea of marking each trip only at its two ends, so the later optimize follow-up is easier than an unaided one and is still graded as independent.",
+    "car-pooling: a difference array whose subtraction is written as D[b] += -v, whose two edits sit in separate loops or inside a helper function, or that keeps two separate tables (on[a] += v, off[b] += v) is not recognised, so the correct solution is UNKNOWN (no credit).",
+    "car-pooling: a sorted-event sweep that keeps its running load in a list or uses itertools.accumulate is credited as a difference array and to prefix sums, not as an event sweep.",
+    "permutation-in-string: a variable-size window (shrink while a letter is over-used, accept at width m) is attributed to 'window' and credits tech.sliding-window-fixed; a recount that moves left and right pointers and recounts each window in an inner loop can also match 'window'.",
+    "longest-substring-without-repeating-characters: a window kept as a string, list or deque buffer instead of two indices is UNKNOWN and earns no credit.",
+    "longest-palindromic-substring and palindromic-substrings: an expand-around-center solution with a single radius counter is attributed to brute and earns no credit. On longest-palindromic-substring so is the form that keeps the best string with max(s[l + 1:r], res, key=len), while the same code with the arguments swapped, max(res, s[l + 1:r], key=len), is credited as expand.",
+    "longest-palindromic-substring: a dp[l][r] table solution that steps its left index by hand inside the inner loop is attributed to manacher and credited tech.expand-around-center instead of tech.dp-interval.",
+    "Stack matching: both practice items (valid-parentheses, Easy, and removing-stars-from-a-string) can be shown only we.stack-matching.4 and .5, which are Medium problems harder than valid-parentheses, so a learner sees the same pair before both items; every easier example solves one of the two items after a one- or two-line change, so it is hidden.",
+    "simplify-path: a stack kept at the left end of a deque (appendleft / popleft) attributes UNKNOWN and earns no credit.",
+    "reverse-vowels-of-a-string: a converging solution that swaps through a temporary variable, and a collect solution that gathers the vowels in a comprehension and writes them back in place by index, both extract [dp_array, two_index] and attribute AMBIGUOUS: no node and no skill credit.",
+    "reverse-vowels-of-a-string: a collect solution that writes the vowels back with a second index while its loops walk a copy or a derived string instead of s extracts only [two_index] and is wrongly credited tech.two-pointers-opposite and skill two-pointers. Solutions that collect only through comprehensions or a generator, a collect-then-rebuild with += over s, and a two-pointer solution with a copying pre-pass attribute UNKNOWN and get no credit.",
+    "valid-triangle-number: a forward sweep, or a converging scan whose pointer moves in an inner loop, matches both sort-two-pointers and sort-sweep and attributes AMBIGUOUS: no technique node and no xf.nested-loop-to-two-pointers optimize evidence. The sort-sweep approach lists tech.two-pointers-same-direction as core, but that node receives no evidence from this item.",
+    "boats-to-save-people: a solution that pops the heaviest person off the sorted list and keeps a single index for the lightest attributes UNKNOWN.",
+    "remove-duplicates-from-sorted-array: a write-pointer solution that decides newness from a dict of counts (defaultdict(int), dict.get counts, Counter) attributes UNKNOWN and earns no credit, because the signature vocabulary cannot tell it from a read/write solution that also keeps a statistics dict.",
+    "remove-duplicates-from-sorted-array: a read/write solution whose store nums[k] = ... is a direct statement of the for-loop body (guard clause with continue, or an unconditional store) extracts no two_index; it attributes UNKNOWN, or rebuild when it also keeps a set.",
+    "The two Tier 0 attribution sets were used during this review, so their numbers here are not sealed measurements."
+  ]
+}

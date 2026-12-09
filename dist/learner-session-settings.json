@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(//ABS_LEARN_HOME/state.db*)",
+      "Read(//ABS_LEARN_HOME/run/**)",
+      "Read(//ABS_LEARN_HOME/backups/**)",
+      "Read(//ABS_LEARN_HOME/logs/**)",
+      "Read(//ABS_LEARN_HOME/map/**)",
+      "mcp__leetcode__*",
+      "mcp__LeetCode__*"
+    ],
+    "ask": [
+      "mcp__tutor__submit",
+      "mcp__tutor__reveal",
+      "mcp__plugin_leetcode-learn_tutor__submit",
+      "mcp__plugin_leetcode-learn_tutor__reveal"
+    ]
+  },
+  "disableAllHooks": false
+}

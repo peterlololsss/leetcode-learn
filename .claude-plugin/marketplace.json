@@ -1,0 +1,20 @@
+{
+  "name": "leetcode-learn",
+  "owner": {
+    "name": "leetcode-learn maintainers"
+  },
+  "description": "leetcode-learn: an evidence-based LeetCode tutor for Claude Code.",
+  "plugins": [
+    {
+      "name": "leetcode-learn",
+      "source": "./",
+      "description": "Evidence-based LeetCode tutoring. Type /leetcode-learn:learn at the start of a fresh session to turn learn mode on; `learnctl study` is the strict, isolated mode.",
+      "category": "learning",
+      "tags": [
+        "leetcode",
+        "learning",
+        "tutor"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "tutor": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/tutor.js",
+        "serve"
+      ],
+      "env": {
+        "TUTOR_LEETCODE_SESSION": "${user_config.leetcode_session}",
+        "LEETCODE_SITE": "${user_config.site}",
+        "LEARNER_LANG": "${user_config.language}",
+        "LEETCODE_PREMIUM": "${user_config.premium}",
+        "TUTOR_SIMULATION": "${user_config.simulation}"
+      }
+    }
+  }
+}

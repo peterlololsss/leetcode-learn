@@ -1,0 +1,1510 @@
+{
+ "note": "Each row pairs a fixture solution with a catalog item. true_approach is the approach the code actually uses (null: none listed). expected is what attribute() must return given the item's catalog signatures; AMBIGUOUS/UNKNOWN rows are under-credit, not wrong. Rows with files ho_* were written after the rules were tuned and run once before any change (first run: 10 exact, 1 ambiguous, 3 unknown, 1 wrong of 15). py-ast-3: WEAK = only a weak signature (one generic feature) matched: the approach is named but nothing is credited. py-ast-5 rows (files v5_*) pin the spellings the py-ast-5 extractor added; each was attributed as expected on the catalog of the day it was written. py-ast-6 rows (files v6_*) pin the spellings the py-ast-6 extractor added, and the files the prefix-range-sum fixer tested (v6_prs<finding>_*: PRS-11 all-while prefix passes, PRS-12 prod over slices, PRS-13 copy-initialised tables, PRS-15 peak-split sweeps, which no listed approach of trapping-rain-water describes, so UNKNOWN). py-ast-7 rows (files v7_*) pin the spellings the py-ast-7 extractor added for the round-3 review findings: dict.fromkeys as a dict, conditional-expression counts, -1-filled and tuple-loop count arrays, counts kept through a helper, difference arrays swept over enumerate(), in a while loop or as a dict, the accumulator form of sum_call, two one-axis passes as a 2-D prefix, A.find and a bound A.index / A.find as linear scans, and the new deque_stack and query_before_store features. The isomorphic-strings, removing-stars and missing-number v7 rows are UNKNOWN on today's catalog: they change when the pattern-no-dict / two-arrays rows (r3-ckg-1) and the removing-stars stack_deque row (stack-matching F2) are added.",
+ "rows": [
+  {
+   "file": "hash_two_sum.py",
+   "slug": "two-sum",
+   "entry": null,
+   "true_approach": "hash",
+   "expected": "hash"
+  },
+  {
+   "file": "brute_pairs.py",
+   "slug": "two-sum",
+   "entry": null,
+   "true_approach": "brute",
+   "expected": "WEAK"
+  },
+  {
+   "file": "cd_set.py",
+   "slug": "contains-duplicate",
+   "entry": null,
+   "true_approach": "set",
+   "expected": "set"
+  },
+  {
+   "file": "cd_sort.py",
+   "slug": "contains-duplicate",
+   "entry": null,
+   "true_approach": "sort",
+   "expected": "sort"
+  },
+  {
+   "file": "counter_array26.py",
+   "slug": "valid-anagram",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "counter_collections.py",
+   "slug": "valid-anagram",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "va_sort.py",
+   "slug": "valid-anagram",
+   "entry": null,
+   "true_approach": "sort",
+   "expected": "sort"
+  },
+  {
+   "file": "ga_sorted_key.py",
+   "slug": "group-anagrams",
+   "entry": null,
+   "true_approach": "sorted-key",
+   "expected": "sorted-key"
+  },
+  {
+   "file": "ga_count_key.py",
+   "slug": "group-anagrams",
+   "entry": null,
+   "true_approach": "count-key",
+   "expected": "count-key"
+  },
+  {
+   "file": "heap_nlargest_preimported.py",
+   "slug": "top-k-frequent-elements",
+   "entry": null,
+   "true_approach": "heap",
+   "expected": "AMBIGUOUS"
+  },
+  {
+   "file": "window_longest_unique.py",
+   "slug": "longest-substring-without-repeating-characters",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "lsw_brute.py",
+   "slug": "longest-substring-without-repeating-characters",
+   "entry": null,
+   "true_approach": "brute",
+   "expected": "WEAK"
+  },
+  {
+   "file": "char_replacement_if.py",
+   "slug": "longest-repeating-character-replacement",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "perm_in_string.py",
+   "slug": "permutation-in-string",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "mws_window.py",
+   "slug": "minimum-window-substring",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "fixed_window.py",
+   "slug": "maximum-average-subarray-i",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "two_pointers_opposite.py",
+   "slug": "container-with-most-water",
+   "entry": null,
+   "true_approach": "two-pointers",
+   "expected": "two-pointers"
+  },
+  {
+   "file": "threesum_sort_pointers.py",
+   "slug": "3sum",
+   "entry": null,
+   "true_approach": "sort-two-pointers",
+   "expected": "sort-two-pointers"
+  },
+  {
+   "file": "threesum_hash.py",
+   "slug": "3sum",
+   "entry": null,
+   "true_approach": "hash",
+   "expected": "hash"
+  },
+  {
+   "file": "two_sum_ii_bisect.py",
+   "slug": "two-sum-ii-input-array-is-sorted",
+   "entry": null,
+   "true_approach": "bisect",
+   "expected": "bisect"
+  },
+  {
+   "file": "trap_two_pointers.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "two-pointers",
+   "expected": "two-pointers"
+  },
+  {
+   "file": "trap_prefix_max.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "prefix-max",
+   "expected": "prefix-max"
+  },
+  {
+   "file": "trap_stack.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "lps_expand.py",
+   "slug": "longest-palindromic-substring",
+   "entry": null,
+   "true_approach": "expand",
+   "expected": "expand"
+  },
+  {
+   "file": "lps_dp.py",
+   "slug": "longest-palindromic-substring",
+   "entry": null,
+   "true_approach": "dp",
+   "expected": "dp"
+  },
+  {
+   "file": "fast_slow.py",
+   "slug": "linked-list-cycle",
+   "entry": null,
+   "true_approach": "floyd",
+   "expected": "floyd"
+  },
+  {
+   "file": "llc_set.py",
+   "slug": "linked-list-cycle",
+   "entry": null,
+   "true_approach": "set",
+   "expected": "set"
+  },
+  {
+   "file": "remove_nth_two_pass.py",
+   "slug": "remove-nth-node-from-end-of-list",
+   "entry": null,
+   "true_approach": "two-pass",
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "remove_nth_gap.py",
+   "slug": "remove-nth-node-from-end-of-list",
+   "entry": null,
+   "true_approach": "gap",
+   "expected": "gap"
+  },
+  {
+   "file": "merge_two_dummy.py",
+   "slug": "merge-two-sorted-lists",
+   "entry": null,
+   "true_approach": "dummy",
+   "expected": "dummy"
+  },
+  {
+   "file": "merge_two_recursive.py",
+   "slug": "merge-two-sorted-lists",
+   "entry": null,
+   "true_approach": "recursive",
+   "expected": "recursive"
+  },
+  {
+   "file": "reverse_iterative.py",
+   "slug": "reverse-linked-list",
+   "entry": null,
+   "true_approach": "iterative",
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "reverse_recursive.py",
+   "slug": "reverse-linked-list",
+   "entry": null,
+   "true_approach": "recursive",
+   "expected": "recursive"
+  },
+  {
+   "file": "merge_k_heap.py",
+   "slug": "merge-k-sorted-lists",
+   "entry": null,
+   "true_approach": "heap",
+   "expected": "heap"
+  },
+  {
+   "file": "monostack_daily.py",
+   "slug": "daily-temperatures",
+   "entry": null,
+   "true_approach": "mono-stack",
+   "expected": "mono-stack"
+  },
+  {
+   "file": "lookup_tables_only.py",
+   "slug": "valid-parentheses",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "design_minstack.py",
+   "slug": "min-stack",
+   "entry": null,
+   "true_approach": "pairs",
+   "expected": "pairs"
+  },
+  {
+   "file": "deque_monotonic.py",
+   "slug": "sliding-window-maximum",
+   "entry": null,
+   "true_approach": "deque",
+   "expected": "deque"
+  },
+  {
+   "file": "swm_heap.py",
+   "slug": "sliding-window-maximum",
+   "entry": null,
+   "true_approach": "heap",
+   "expected": "heap"
+  },
+  {
+   "file": "jump_vi_deque.py",
+   "slug": "jump-game-vi",
+   "entry": null,
+   "true_approach": "deque",
+   "expected": "deque"
+  },
+  {
+   "file": "binsearch_basic.py",
+   "slug": "binary-search",
+   "entry": null,
+   "true_approach": "bs",
+   "expected": "bs"
+  },
+  {
+   "file": "binsearch_answer_shift.py",
+   "slug": "koko-eating-bananas",
+   "entry": null,
+   "true_approach": "bs-answer",
+   "expected": "bs-answer"
+  },
+  {
+   "file": "koko_scan.py",
+   "slug": "koko-eating-bananas",
+   "entry": null,
+   "true_approach": "scan",
+   "expected": "WEAK"
+  },
+  {
+   "file": "bisect_patience.py",
+   "slug": "longest-increasing-subsequence",
+   "entry": null,
+   "true_approach": "patience",
+   "expected": "patience"
+  },
+  {
+   "file": "lis_quadratic.py",
+   "slug": "longest-increasing-subsequence",
+   "entry": null,
+   "true_approach": "quadratic",
+   "expected": "quadratic"
+  },
+  {
+   "file": "insort_median.py",
+   "slug": "find-median-from-data-stream",
+   "entry": null,
+   "true_approach": "insort",
+   "expected": "insort"
+  },
+  {
+   "file": "median_two_heaps.py",
+   "slug": "find-median-from-data-stream",
+   "entry": null,
+   "true_approach": "two-heaps",
+   "expected": "two-heaps"
+  },
+  {
+   "file": "heap_topk.py",
+   "slug": "kth-largest-element-in-an-array",
+   "entry": null,
+   "true_approach": "heap",
+   "expected": "heap"
+  },
+  {
+   "file": "heap_import_unused.py",
+   "slug": "kth-largest-element-in-an-array",
+   "entry": null,
+   "true_approach": "sort",
+   "expected": "sort"
+  },
+  {
+   "file": "dead_helper_heap.py",
+   "slug": "kth-largest-element-in-an-array",
+   "entry": null,
+   "true_approach": "sort",
+   "expected": "sort"
+  },
+  {
+   "file": "kth_quickselect.py",
+   "slug": "kth-largest-element-in-an-array",
+   "entry": null,
+   "true_approach": "quickselect",
+   "expected": "quickselect"
+  },
+  {
+   "file": "mixed_sort_heap.py",
+   "slug": "ipo",
+   "entry": null,
+   "true_approach": "sort-heap",
+   "expected": "sort-heap"
+  },
+  {
+   "file": "task_formula.py",
+   "slug": "task-scheduler",
+   "entry": null,
+   "true_approach": "formula",
+   "expected": "formula"
+  },
+  {
+   "file": "sort_call.py",
+   "slug": "merge-intervals",
+   "entry": null,
+   "true_approach": "sort-merge",
+   "expected": "WEAK"
+  },
+  {
+   "file": "kadane.py",
+   "slug": "maximum-subarray",
+   "entry": null,
+   "true_approach": "kadane",
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "recursion_direct.py",
+   "slug": "maximum-depth-of-binary-tree",
+   "entry": null,
+   "true_approach": "dfs",
+   "expected": "dfs"
+  },
+  {
+   "file": "bfs_list_pop0.py",
+   "slug": "maximum-depth-of-binary-tree",
+   "entry": null,
+   "true_approach": "bfs",
+   "expected": "bfs"
+  },
+  {
+   "file": "level_order_bfs.py",
+   "slug": "binary-tree-level-order-traversal",
+   "entry": null,
+   "true_approach": "bfs",
+   "expected": "bfs"
+  },
+  {
+   "file": "bfs_frontier.py",
+   "slug": "binary-tree-right-side-view",
+   "entry": null,
+   "true_approach": "bfs",
+   "expected": "bfs"
+  },
+  {
+   "file": "lca_recursive.py",
+   "slug": "lowest-common-ancestor-of-a-binary-tree",
+   "entry": null,
+   "true_approach": "recursive",
+   "expected": "recursive"
+  },
+  {
+   "file": "kth_bst_stack.py",
+   "slug": "kth-smallest-element-in-a-bst",
+   "entry": null,
+   "true_approach": "iterative",
+   "expected": "iterative"
+  },
+  {
+   "file": "trie_class.py",
+   "slug": "implement-trie-prefix-tree",
+   "entry": null,
+   "true_approach": "trie",
+   "expected": "trie"
+  },
+  {
+   "file": "word_search_ii.py",
+   "slug": "word-search-ii",
+   "entry": null,
+   "true_approach": "trie-dfs",
+   "expected": "trie-dfs"
+  },
+  {
+   "file": "bit_trie.py",
+   "slug": "maximum-xor-of-two-numbers-in-an-array",
+   "entry": null,
+   "true_approach": "bit-trie",
+   "expected": "bit-trie"
+  },
+  {
+   "file": "backtrack_subsets.py",
+   "slug": "subsets",
+   "entry": null,
+   "true_approach": "backtrack",
+   "expected": "backtrack"
+  },
+  {
+   "file": "subsets_bitmask.py",
+   "slug": "subsets",
+   "entry": null,
+   "true_approach": "bitmask",
+   "expected": "bitmask"
+  },
+  {
+   "file": "nqueens_sets.py",
+   "slug": "n-queens",
+   "entry": null,
+   "true_approach": "sets",
+   "expected": "sets"
+  },
+  {
+   "file": "islands_dfs.py",
+   "slug": "number-of-islands",
+   "entry": null,
+   "true_approach": "dfs",
+   "expected": "WEAK"
+  },
+  {
+   "file": "bfs_deque_grid.py",
+   "slug": "number-of-islands",
+   "entry": null,
+   "true_approach": "bfs",
+   "expected": "bfs"
+  },
+  {
+   "file": "islands_uf.py",
+   "slug": "number-of-islands",
+   "entry": null,
+   "true_approach": "uf",
+   "expected": "uf"
+  },
+  {
+   "file": "islands_iterative_dfs.py",
+   "slug": "number-of-islands",
+   "entry": null,
+   "true_approach": "dfs",
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "clone_graph_dfs.py",
+   "slug": "clone-graph",
+   "entry": null,
+   "true_approach": "dfs",
+   "expected": "dfs"
+  },
+  {
+   "file": "rotting_bfs_multi.py",
+   "slug": "01-matrix",
+   "entry": null,
+   "true_approach": "multi-bfs",
+   "expected": "AMBIGUOUS"
+  },
+  {
+   "file": "kahn.py",
+   "slug": "course-schedule",
+   "entry": null,
+   "true_approach": "kahn",
+   "expected": "kahn"
+  },
+  {
+   "file": "course_dfs_colour.py",
+   "slug": "course-schedule",
+   "entry": null,
+   "true_approach": "dfs-colour",
+   "expected": "WEAK"
+  },
+  {
+   "file": "accounts_uf.py",
+   "slug": "accounts-merge",
+   "entry": null,
+   "true_approach": "uf",
+   "expected": "uf"
+  },
+  {
+   "file": "uf_class.py",
+   "slug": "redundant-connection",
+   "entry": null,
+   "true_approach": "uf",
+   "expected": "uf"
+  },
+  {
+   "file": "dijkstra.py",
+   "slug": "network-delay-time",
+   "entry": null,
+   "true_approach": "dijkstra",
+   "expected": "dijkstra"
+  },
+  {
+   "file": "memo_dict_stairs.py",
+   "slug": "climbing-stairs",
+   "entry": null,
+   "true_approach": "memo",
+   "expected": "memo"
+  },
+  {
+   "file": "stairs_table.py",
+   "slug": "climbing-stairs",
+   "entry": null,
+   "true_approach": "table",
+   "expected": "table"
+  },
+  {
+   "file": "stairs_rolling.py",
+   "slug": "climbing-stairs",
+   "entry": null,
+   "true_approach": "rolling",
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "dp_table_robber.py",
+   "slug": "house-robber",
+   "entry": null,
+   "true_approach": "table",
+   "expected": "table"
+  },
+  {
+   "file": "memo_lru_robber.py",
+   "slug": "house-robber",
+   "entry": null,
+   "true_approach": "memo",
+   "expected": "memo"
+  },
+  {
+   "file": "house_robber_rolling.py",
+   "slug": "house-robber",
+   "entry": null,
+   "true_approach": "rolling",
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "memo_cache_bare.py",
+   "slug": "decode-ways",
+   "entry": null,
+   "true_approach": "memo",
+   "expected": "memo"
+  },
+  {
+   "file": "word_break_table.py",
+   "slug": "word-break",
+   "entry": null,
+   "true_approach": "table",
+   "expected": "table"
+  },
+  {
+   "file": "coin_change_dp.py",
+   "slug": "coin-change",
+   "entry": null,
+   "true_approach": "dp",
+   "expected": "dp"
+  },
+  {
+   "file": "dp_rolling_coins.py",
+   "slug": "coin-change-ii",
+   "entry": null,
+   "true_approach": "rolling",
+   "expected": "AMBIGUOUS"
+  },
+  {
+   "file": "dp_lcs_2d.py",
+   "slug": "longest-common-subsequence",
+   "entry": null,
+   "true_approach": "table",
+   "expected": "AMBIGUOUS"
+  },
+  {
+   "file": "memo_functools_attr.py",
+   "slug": "longest-common-subsequence",
+   "entry": null,
+   "true_approach": "memo",
+   "expected": "memo"
+  },
+  {
+   "file": "dp_bool_knapsack.py",
+   "slug": "partition-equal-subset-sum",
+   "entry": null,
+   "true_approach": "rolling",
+   "expected": "AMBIGUOUS"
+  },
+  {
+   "file": "counting_bits_dp.py",
+   "slug": "counting-bits",
+   "entry": null,
+   "true_approach": "dp",
+   "expected": "dp"
+  },
+  {
+   "file": "bits_xor.py",
+   "slug": "single-number",
+   "entry": null,
+   "true_approach": "xor",
+   "expected": "xor"
+  },
+  {
+   "file": "counter_dict_get.py",
+   "slug": "single-number",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "missing_xor.py",
+   "slug": "missing-number",
+   "entry": null,
+   "true_approach": "xor",
+   "expected": "xor"
+  },
+  {
+   "file": "missing_gauss.py",
+   "slug": "missing-number",
+   "entry": null,
+   "true_approach": "gauss",
+   "expected": "gauss"
+  },
+  {
+   "file": "prefix_sum_array.py",
+   "slug": "range-sum-query-immutable",
+   "entry": null,
+   "true_approach": "prefix",
+   "expected": "prefix"
+  },
+  {
+   "file": "prefix_2d.py",
+   "slug": "range-sum-query-2d-immutable",
+   "entry": null,
+   "true_approach": "prefix-2d",
+   "expected": "prefix-2d"
+  },
+  {
+   "file": "prefix_hash_count.py",
+   "slug": "subarray-sum-equals-k",
+   "entry": null,
+   "true_approach": "prefix-hash",
+   "expected": "prefix-hash"
+  },
+  {
+   "file": "product_except_self.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "prefix-suffix",
+   "expected": "prefix-suffix"
+  },
+  {
+   "file": "difference_array.py",
+   "slug": "car-pooling",
+   "entry": null,
+   "true_approach": "difference",
+   "expected": "difference"
+  },
+  {
+   "file": "fenwick.py",
+   "slug": "range-sum-query-mutable",
+   "entry": null,
+   "true_approach": "fenwick",
+   "expected": "fenwick"
+  },
+  {
+   "file": "sortedlist_window.py",
+   "slug": "contains-duplicate-iii",
+   "entry": null,
+   "true_approach": "ordered-window",
+   "expected": "ordered-window"
+  },
+  {
+   "file": "design_lru.py",
+   "slug": "lru-cache",
+   "entry": null,
+   "true_approach": "hash-dll",
+   "expected": "hash-dll"
+  },
+  {
+   "file": "lru_ordered.py",
+   "slug": "lru-cache",
+   "entry": null,
+   "true_approach": "ordered-dict",
+   "expected": "ordered-dict"
+  },
+  {
+   "file": "deque_recent_calls.py",
+   "slug": "number-of-recent-calls",
+   "entry": null,
+   "true_approach": "queue",
+   "expected": "queue"
+  },
+  {
+   "file": "syntax_error.py",
+   "slug": "two-sum",
+   "entry": null,
+   "true_approach": null,
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "ho_two_sum_get.py",
+   "slug": "two-sum",
+   "entry": null,
+   "true_approach": "hash",
+   "expected": "hash"
+  },
+  {
+   "file": "ho_lsw_set_window.py",
+   "slug": "longest-substring-without-repeating-characters",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "ho_product_running.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "prefix-suffix",
+   "expected": "prefix-suffix"
+  },
+  {
+   "file": "ho_stairs_dict_dp.py",
+   "slug": "climbing-stairs",
+   "entry": null,
+   "true_approach": "table",
+   "expected": "table"
+  },
+  {
+   "file": "ho_kahn_index_queue.py",
+   "slug": "course-schedule-ii",
+   "entry": null,
+   "true_approach": "kahn",
+   "expected": "kahn"
+  },
+  {
+   "file": "ho_kth_heapify.py",
+   "slug": "kth-largest-element-in-an-array",
+   "entry": null,
+   "true_approach": "heap",
+   "expected": "heap"
+  },
+  {
+   "file": "ho_anagram_defaultdict.py",
+   "slug": "valid-anagram",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "ho_rotated_min.py",
+   "slug": "find-minimum-in-rotated-sorted-array",
+   "entry": null,
+   "true_approach": "rotated",
+   "expected": "rotated"
+  },
+  {
+   "file": "ho_min_stack_two.py",
+   "slug": "min-stack",
+   "entry": null,
+   "true_approach": "pairs",
+   "expected": "pairs"
+  },
+  {
+   "file": "ho_word_ladder.py",
+   "slug": "word-ladder",
+   "entry": null,
+   "true_approach": "bfs",
+   "expected": "bfs"
+  },
+  {
+   "file": "ho_house_robber_memo_list.py",
+   "slug": "house-robber",
+   "entry": null,
+   "true_approach": "memo",
+   "expected": "memo"
+  },
+  {
+   "file": "ho_permutations_used.py",
+   "slug": "permutations",
+   "entry": null,
+   "true_approach": "used",
+   "expected": "used"
+  },
+  {
+   "file": "ho_hand_straights_sort.py",
+   "slug": "hand-of-straights",
+   "entry": null,
+   "true_approach": "sorted-counter",
+   "expected": "sorted-counter"
+  },
+  {
+   "file": "ho_koko_bisect_key.py",
+   "slug": "koko-eating-bananas",
+   "entry": null,
+   "true_approach": "bs-answer",
+   "expected": "bs-answer"
+  },
+  {
+   "file": "ho_cycle_tortoise.py",
+   "slug": "find-the-duplicate-number",
+   "entry": null,
+   "true_approach": "floyd",
+   "expected": "floyd"
+  },
+  {
+   "file": "window_count_shrink.py",
+   "slug": "longest-substring-without-repeating-characters",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v2_recursive_bs.py",
+   "slug": "binary-search",
+   "entry": null,
+   "true_approach": "bs",
+   "expected": "bs"
+  },
+  {
+   "file": "v2_memo_param.py",
+   "slug": "climbing-stairs",
+   "entry": null,
+   "true_approach": "memo",
+   "expected": "memo"
+  },
+  {
+   "file": "v2_underscore_helper.py",
+   "slug": "k-closest-points-to-origin",
+   "entry": null,
+   "true_approach": "sort",
+   "expected": "sort"
+  },
+  {
+   "file": "v2_prefix_heap.py",
+   "slug": "shortest-subarray-with-sum-at-least-k",
+   "entry": null,
+   "true_approach": "heap",
+   "expected": "heap"
+  },
+  {
+   "file": "v2_prefix_rows.py",
+   "slug": "range-sum-query-2d-immutable",
+   "entry": null,
+   "true_approach": "row-prefix",
+   "expected": "row-prefix"
+  },
+  {
+   "file": "v2_insert_bisect_var.py",
+   "slug": "count-of-smaller-numbers-after-self",
+   "entry": null,
+   "true_approach": "sorted-list",
+   "expected": "sorted-list"
+  },
+  {
+   "file": "v2_fenwick_loop_in_loop.py",
+   "slug": "count-of-smaller-numbers-after-self",
+   "entry": null,
+   "true_approach": "fenwick",
+   "expected": "fenwick"
+  },
+  {
+   "file": "v5_counter_plainplus.py",
+   "slug": "valid-anagram",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "v5_counter_setdefault.py",
+   "slug": "single-number",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "v5_bitops_operator.py",
+   "slug": "single-number",
+   "entry": null,
+   "true_approach": "xor",
+   "expected": "xor"
+  },
+  {
+   "file": "v5_counter_strcount.py",
+   "slug": "group-anagrams",
+   "entry": null,
+   "true_approach": "count-key",
+   "expected": "count-key"
+  },
+  {
+   "file": "v5_counter_data_sized.py",
+   "slug": "fruit-into-baskets",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v5_hash_tuple_unpack.py",
+   "slug": "subarray-sum-equals-k",
+   "entry": null,
+   "true_approach": "prefix-hash",
+   "expected": "prefix-hash"
+  },
+  {
+   "file": "v5_prefix_inplace_input.py",
+   "slug": "subarray-sum-equals-k",
+   "entry": null,
+   "true_approach": "prefix-hash",
+   "expected": "prefix-hash"
+  },
+  {
+   "file": "v5_prefix_derived_key.py",
+   "slug": "contiguous-array",
+   "entry": null,
+   "true_approach": "prefix-balance",
+   "expected": "prefix-balance"
+  },
+  {
+   "file": "v5_prefix_setdefault_key.py",
+   "slug": "contiguous-array",
+   "entry": null,
+   "true_approach": "prefix-balance",
+   "expected": "prefix-balance"
+  },
+  {
+   "file": "v5_prefix_append_count.py",
+   "slug": "contiguous-array",
+   "entry": null,
+   "true_approach": "prefix-balance",
+   "expected": "prefix-balance"
+  },
+  {
+   "file": "v5_prefix_while.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "prefix-suffix",
+   "expected": "prefix-suffix"
+  },
+  {
+   "file": "v5_brute_prod.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "brute",
+   "expected": "WEAK"
+  },
+  {
+   "file": "v5_prefix_copy_table.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "prefix-max",
+   "expected": "prefix-max"
+  },
+  {
+   "file": "v5_prefix_2d_conditional.py",
+   "slug": "matrix-block-sum",
+   "entry": null,
+   "true_approach": "prefix-2d",
+   "expected": "prefix-2d"
+  },
+  {
+   "file": "v5_prefix_2d_lambda_helper.py",
+   "slug": "matrix-block-sum",
+   "entry": null,
+   "true_approach": "prefix-2d",
+   "expected": "prefix-2d"
+  },
+  {
+   "file": "v5_difference_nonaug.py",
+   "slug": "car-pooling",
+   "entry": null,
+   "true_approach": "difference",
+   "expected": "difference"
+  },
+  {
+   "file": "v5_difference_recurrence.py",
+   "slug": "corporate-flight-bookings",
+   "entry": null,
+   "true_approach": "difference",
+   "expected": "difference"
+  },
+  {
+   "file": "v5_stack_del.py",
+   "slug": "valid-parentheses",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "v5_stack_slice_concat.py",
+   "slug": "simplify-path",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "v5_stack_pluseq_sliceassign.py",
+   "slug": "evaluate-reverse-polish-notation",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "v5_backtrack_del_undo.py",
+   "slug": "subsets",
+   "entry": null,
+   "true_approach": "backtrack",
+   "expected": "backtrack"
+  },
+  {
+   "file": "v5_ordered_defaultdict.py",
+   "slug": "time-based-key-value-store",
+   "entry": null,
+   "true_approach": "treemap",
+   "expected": "treemap"
+  },
+  {
+   "file": "v5_bs_while_true.py",
+   "slug": "find-minimum-in-rotated-sorted-array",
+   "entry": null,
+   "true_approach": "rotated",
+   "expected": "rotated"
+  },
+  {
+   "file": "v5_two_index_nested_while.py",
+   "slug": "remove-duplicates-from-sorted-array",
+   "entry": null,
+   "true_approach": "read-write",
+   "expected": "read-write"
+  },
+  {
+   "file": "v5_two_index_skip_whiles.py",
+   "slug": "container-with-most-water",
+   "entry": null,
+   "true_approach": "two-pointers",
+   "expected": "two-pointers"
+  },
+  {
+   "file": "v5_window_while_while.py",
+   "slug": "longest-substring-without-repeating-characters",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v5_window_len_inline.py",
+   "slug": "permutation-in-string",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v5_recount_slice_bound.py",
+   "slug": "permutation-in-string",
+   "entry": null,
+   "true_approach": "recount",
+   "expected": "recount"
+  },
+  {
+   "file": "v5_recount_named_slice.py",
+   "slug": "permutation-in-string",
+   "entry": null,
+   "true_approach": "recount",
+   "expected": "recount"
+  },
+  {
+   "file": "v5_window_zip_enumerate.py",
+   "slug": "grumpy-bookstore-owner",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v5_window_start_based.py",
+   "slug": "grumpy-bookstore-owner",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v5_window_built_table.py",
+   "slug": "grumpy-bookstore-owner",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v5_window_gen_values.py",
+   "slug": "longest-repeating-character-replacement",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v5_interval_dp_not_window.py",
+   "slug": "longest-palindromic-substring",
+   "entry": null,
+   "true_approach": "dp",
+   "expected": "dp"
+  },
+  {
+   "file": "v6_prefix_append_prev_index.py",
+   "slug": "range-sum-query-immutable",
+   "entry": null,
+   "true_approach": "prefix",
+   "expected": "prefix"
+  },
+  {
+   "file": "v6_prefix_append_len_index.py",
+   "slug": "range-sum-query-immutable",
+   "entry": null,
+   "true_approach": "prefix",
+   "expected": "prefix"
+  },
+  {
+   "file": "v6_stack_string.py",
+   "slug": "removing-stars-from-a-string",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "v6_stack_string_len_slice.py",
+   "slug": "removing-stars-from-a-string",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "v6_stack_list_len_slice.py",
+   "slug": "removing-stars-from-a-string",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "v6_stack_string_parens.py",
+   "slug": "valid-parentheses",
+   "entry": null,
+   "true_approach": "stack",
+   "expected": "stack"
+  },
+  {
+   "file": "v6_linear_scan_len_alias.py",
+   "slug": "search-in-rotated-sorted-array",
+   "entry": null,
+   "true_approach": null,
+   "expected": "scan"
+  },
+  {
+   "file": "v6_counter_find_rfind.py",
+   "slug": "first-unique-character-in-a-string",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "v6_counter_index_rindex_set.py",
+   "slug": "first-unique-character-in-a-string",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "v6_find_rfind_per_position.py",
+   "slug": "first-unique-character-in-a-string",
+   "entry": null,
+   "true_approach": "scan-count",
+   "expected": "WEAK"
+  },
+  {
+   "file": "v6_difference_chained.py",
+   "slug": "corporate-flight-bookings",
+   "entry": null,
+   "true_approach": "difference",
+   "expected": "difference"
+  },
+  {
+   "file": "v6_difference_two_tables.py",
+   "slug": "corporate-flight-bookings",
+   "entry": null,
+   "true_approach": "difference",
+   "expected": "difference"
+  },
+  {
+   "file": "v6_prs11_j_while.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "prefix-suffix",
+   "expected": "prefix-suffix"
+  },
+  {
+   "file": "v6_prs11_p10_while.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "prefix-suffix",
+   "expected": "prefix-suffix"
+  },
+  {
+   "file": "v6_prs11_while_two_arrays.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "prefix-suffix",
+   "expected": "prefix-suffix"
+  },
+  {
+   "file": "v6_prs11_while_running.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "prefix-suffix",
+   "expected": "prefix-suffix"
+  },
+  {
+   "file": "v6_prs12_brute_prod.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "brute",
+   "expected": "WEAK"
+  },
+  {
+   "file": "v6_prs12_brute_math_prod.py",
+   "slug": "product-of-array-except-self",
+   "entry": null,
+   "true_approach": "brute",
+   "expected": "WEAK"
+  },
+  {
+   "file": "v6_prs13_init_slice_copy.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "prefix-max",
+   "expected": "prefix-max"
+  },
+  {
+   "file": "v6_prs13_init_list_copy.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "prefix-max",
+   "expected": "prefix-max"
+  },
+  {
+   "file": "v6_prs13_init_copy_method.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "prefix-max",
+   "expected": "prefix-max"
+  },
+  {
+   "file": "v6_prs13_copy_zip_sum.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "prefix-max",
+   "expected": "prefix-max"
+  },
+  {
+   "file": "v6_prs13_one_loop_arrays.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "prefix-max",
+   "expected": "prefix-max"
+  },
+  {
+   "file": "v6_prs13_while_arrays.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": "prefix-max",
+   "expected": "prefix-max"
+  },
+  {
+   "file": "v6_prs15_peak.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": null,
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "v6_prs15_peak_split.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": null,
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "v6_prs15_peak_slices.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": null,
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "v6_prs15_peak_index.py",
+   "slug": "trapping-rain-water",
+   "entry": null,
+   "true_approach": null,
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "v7_iso_map_index.py",
+   "slug": "isomorphic-strings",
+   "entry": null,
+   "true_approach": null,
+   "expected": "AMBIGUOUS"
+  },
+  {
+   "file": "v7_iso_find_comp.py",
+   "slug": "isomorphic-strings",
+   "entry": null,
+   "true_approach": null,
+   "expected": "AMBIGUOUS"
+  },
+  {
+   "file": "v7_missing_fromkeys.py",
+   "slug": "missing-number",
+   "entry": null,
+   "true_approach": "map-seen",
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "v7_counter_condexpr.py",
+   "slug": "first-unique-character-in-a-string",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "v7_counter_fromkeys_zero.py",
+   "slug": "valid-anagram",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "v7_counter_minus1_array.py",
+   "slug": "find-players-with-zero-or-one-losses",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "v7_counter_tuple_loop.py",
+   "slug": "find-players-with-zero-or-one-losses",
+   "entry": null,
+   "true_approach": "count",
+   "expected": "count"
+  },
+  {
+   "file": "v7_difference_enumerate.py",
+   "slug": "car-pooling",
+   "entry": null,
+   "true_approach": "difference",
+   "expected": "difference"
+  },
+  {
+   "file": "v7_difference_while.py",
+   "slug": "car-pooling",
+   "entry": null,
+   "true_approach": "difference",
+   "expected": "difference"
+  },
+  {
+   "file": "v7_difference_dict_get.py",
+   "slug": "car-pooling",
+   "entry": null,
+   "true_approach": "difference",
+   "expected": "difference"
+  },
+  {
+   "file": "v7_difference_sorted_keys_events.py",
+   "slug": "car-pooling",
+   "entry": null,
+   "true_approach": "events",
+   "expected": "events"
+  },
+  {
+   "file": "v7_sum_accumulator_loop.py",
+   "slug": "range-sum-query-immutable",
+   "entry": null,
+   "true_approach": "loop",
+   "expected": "WEAK"
+  },
+  {
+   "file": "v7_prefix_2d_two_pass.py",
+   "slug": "range-sum-query-2d-immutable",
+   "entry": null,
+   "true_approach": "prefix-2d",
+   "expected": "prefix-2d"
+  },
+  {
+   "file": "v7_prefix_2d_two_pass_colfirst.py",
+   "slug": "range-sum-query-2d-immutable",
+   "entry": null,
+   "true_approach": "prefix-2d",
+   "expected": "prefix-2d"
+  },
+  {
+   "file": "v7_prefix_2d_two_pass_inplace.py",
+   "slug": "range-sum-query-2d-immutable",
+   "entry": null,
+   "true_approach": "prefix-2d",
+   "expected": "prefix-2d"
+  },
+  {
+   "file": "v7_prefix_2d_accumulate_rows.py",
+   "slug": "range-sum-query-2d-immutable",
+   "entry": null,
+   "true_approach": "prefix-2d",
+   "expected": "prefix-2d"
+  },
+  {
+   "file": "v7_window_count_helper.py",
+   "slug": "longest-repeating-character-replacement",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v7_window_count_helper_step.py",
+   "slug": "longest-repeating-character-replacement",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v7_window_count_closure_step.py",
+   "slug": "longest-repeating-character-replacement",
+   "entry": null,
+   "true_approach": "window",
+   "expected": "window"
+  },
+  {
+   "file": "v7_deque_stack.py",
+   "slug": "removing-stars-from-a-string",
+   "entry": null,
+   "true_approach": null,
+   "expected": "stack_deque"
+  },
+  {
+   "file": "v7_deque_output_not_stack.py",
+   "slug": "removing-stars-from-a-string",
+   "entry": null,
+   "true_approach": null,
+   "expected": "UNKNOWN"
+  },
+  {
+   "file": "v7_query_before_store.py",
+   "slug": "pairs-of-songs-with-total-durations-divisible-by-60",
+   "entry": null,
+   "true_approach": "remainder-lookup",
+   "expected": "remainder-lookup"
+  },
+  {
+   "file": "v8_scan_range_len_minus1.py",
+   "slug": "search-in-rotated-sorted-array",
+   "entry": null,
+   "true_approach": "scan",
+   "expected": "scan"
+  }
+ ]
+}
