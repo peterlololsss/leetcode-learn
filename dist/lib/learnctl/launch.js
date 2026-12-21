@@ -157,9 +157,9 @@ export function claudeArgs({ copyRoot, mcpPath, settingsPath, model }) {
   return a;
 }
 
-/** The environment for claude: the caller's, plus LEARN_HOME and LEARN_LAUNCH_ID, minus any cookie. */
-export function claudeEnv(base, { home, launchId }) {
-  const env = { ...base, LEARN_HOME: home, LEARN_LAUNCH_ID: launchId };
+/** The environment for claude: caller settings plus the launch and tutor site, minus any cookie. */
+export function claudeEnv(base, { home, launchId, site }) {
+  const env = { ...base, LEARN_HOME: home, LEARN_LAUNCH_ID: launchId, LEETCODE_SITE: site };
   delete env.LEETCODE_SESSION;
   for (const k of Object.keys(env)) if (k.startsWith('LEARNCTL_')) delete env[k];
   return env;

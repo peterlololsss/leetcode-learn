@@ -99,7 +99,7 @@ test('study --simulation --dry-run: launch row, read-only copy, mcp.json with on
       '--tools', 'Read,Glob,Grep,Skill', '--settings', path.join(runDir, 'settings.json'), '--setting-sources', 'local', '--model', 'test-model']);
     assert.equal(plan.command[0], sb.env.LEARNCTL_CLAUDE_BIN);
     assert.equal(plan.cwd, path.join(path.resolve(sb.home), 'workspace'));
-    assert.deepEqual(plan.env, { LEARN_HOME: path.resolve(sb.home), LEARN_LAUNCH_ID: id });
+    assert.deepEqual(plan.env, { LEARN_HOME: path.resolve(sb.home), LEARN_LAUNCH_ID: id, LEETCODE_SITE: tutor.env.LEETCODE_SITE });
 
     // the skill version is recorded once
     assert.equal(q(sb.home, `SELECT value FROM meta WHERE key = 'skill_version'`)[0].value, row.skill_tree_hash);

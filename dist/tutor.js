@@ -14,6 +14,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { serveStdio } from './lib/mcp.js';
 import { createUpstream } from './lib/upstream.js';
+import { lazyUpstream } from './lib/lazy-upstream.js';
 import { createTutor, toolDefs } from './lib/tools.js';
 import { makeCtx, validateLaunch, findInSessionLaunch } from './lib/session.js';
 import { learnHome, homePaths, PLUGIN_ROOT, MOCK_UPSTREAM } from './lib/paths.js';
@@ -22,6 +23,7 @@ import { upstreamHash } from './lib/integrity.js';
 import { simulationOn, optionValue } from './lib/inSession.js';
 import { VERSION } from './lib/util.js';
 import { pathToFileURL } from 'node:url';
+import { createAuthRecovery } from './lib/auth-refresh.js';
 
 // Simulation plans only problems the mock judge serves. A launch copy (learnctl study) ships no test/, so no filter there.
 const MOCK_SLUGS = existsSync(MOCK_UPSTREAM) ? (await import(pathToFileURL(MOCK_UPSTREAM).href)).MOCK_SLUGS : null;
@@ -37,29 +39,37 @@ const INSTRUCTIONS = 'leetcode-learn tutor. Follow the tutor-session skill. Ever
 if (env.LEARN_LAUNCH_ID) serveIsolated();
 else servePlugin();
 
-/** Start the upstream on first use and restart it once if it crashed; `getRaw` may create it lazily. */
-function lazyUpstream(getRaw) {
-  let starting = null;
-  async function ready() {
-    const raw = getRaw();
-    if (raw.client && raw.client.alive) return;
-    if (!starting) starting = raw.start().finally(() => { starting = null; });
-    await starting;
-  }
-  return new Proxy({}, {
-    get(_, prop) {
-      const raw = getRaw();
-      const val = raw[prop];
-      if (typeof val !== 'function' || ['start', 'close', 'listToolNames', 'hasAuthTools'].includes(prop)) return typeof val === 'function' ? val.bind(raw) : val;
-      return async (...a) => { await ready(); return val.apply(raw, a); };
-    },
-  });
-}
-
 function childBaseEnv() {
   const childEnv = { PATH: env.PATH || '', HOME: env.HOME || '' };
   for (const k of Object.keys(env)) if (k.startsWith('MOCK_')) childEnv[k] = env[k]; // test-only knobs for the mock upstream
   return childEnv;
+}
+
+function makeUpstream(entry, site, cookie) {
+  const childEnv = childBaseEnv();
+  if (cookie) childEnv.LEETCODE_SESSION = cookie;
+  return createUpstream({
+    command: env.TUTOR_UPSTREAM_COMMAND || process.execPath,
+    args: entry ? [entry] : [],
+    env: childEnv,
+    site,
+    log: (level, msg) => { if (level === 'error') process.stderr.write(`upstream: ${msg}\n`); },
+  });
+}
+
+function tutorRecovery(home, site, context, upstream) {
+  return createAuthRecovery({
+    home, site, verify: async () => {
+      if (!readCookie(site)) throw new Error('The updated credential is unavailable.');
+      return (await upstream().userStatus()).isSignedIn;
+    },
+    isActive: (scope) => {
+      const ctx = context();
+      if (!ctx) return false;
+      const valid = validateLaunch(ctx.db, scope.launch, { now: ctx.now(), pluginRoot: PLUGIN_ROOT });
+      return valid.ok && !valid.launch.simulation && valid.launch.session_id === scope.session;
+    },
+  });
 }
 
 function serveIsolated() {
@@ -81,19 +91,14 @@ function serveIsolated() {
     process.stderr.write(`tutor: refusing to start: ${upstreamProblem}\n`);
   }
 
-  // The cookie goes only into the child's environment. In Tier 0 simulation against the mock there is none.
-  const cookie = ctx.launchOk && !ctx.simulation ? readCookie() : null;
-  const childEnv = childBaseEnv();
-  if (cookie) childEnv.LEETCODE_SESSION = cookie;
-  const raw = createUpstream({
-    command: env.TUTOR_UPSTREAM_COMMAND || process.execPath,
-    args: entry ? [entry] : [],
-    env: childEnv,
-    site: env.LEETCODE_SITE || 'global',
-    log: (level, msg) => { if (level === 'error') process.stderr.write(`upstream: ${msg}\n`); },
-  });
-  const upstream = lazyUpstream(() => raw);
-  const tutor = createTutor(ctx, { upstream });
+  const site = env.LEETCODE_SITE || 'global';
+  const recovery = tutorRecovery(ctx.home, site, () => ctx, () => upstream);
+  const upstream = lazyUpstream(
+    (cookie) => makeUpstream(entry, site, cookie),
+    () => ctx.launchOk && !ctx.simulation ? readCookie(site) : null,
+    { onAuthFailure: recovery.failed },
+  );
+  const tutor = createTutor(ctx, { upstream, recovery });
   const server = serveStdio({
     name: 'tutor',
     version: VERSION,
@@ -105,7 +110,8 @@ function serveIsolated() {
     },
   });
   const shutdown = async () => {
-    try { await raw.close(); } catch { /* already gone */ }
+    recovery.close();
+    try { await upstream.close(); } catch { /* already gone */ }
     ctx.close();
     process.exit(0);
   };
@@ -121,7 +127,6 @@ function servePlugin() {
   const OFF = 'leetcode-learn learn mode is off in this session. The learner turns it on by typing /leetcode-learn:learn at the start of a fresh session (or after /clear).';
   let ctx = null;
   let tutor = null;
-  let raw = null;
   let upstreamProblem;
 
   // Which upstream, checked once, on the first attested call: the mock in simulation, else the entry pinned in
@@ -139,25 +144,14 @@ function servePlugin() {
     return upstreamProblem;
   }
 
-  function getRaw() {
-    if (raw) return raw;
-    // The cookie goes only into the child's environment: the plugin's sensitive option, else the OS keychain.
-    // Read here, on the first upstream call of an attested in-session launch, never at start-up.
-    const childEnv = childBaseEnv();
-    if (!simulation) {
-      const cookie = optionValue(env.TUTOR_LEETCODE_SESSION) || readCookie();
-      if (cookie) childEnv.LEETCODE_SESSION = cookie;
-    }
-    const entry = simulation ? MOCK_UPSTREAM : pinnedEntry;
-    raw = createUpstream({
-      command: env.TUTOR_UPSTREAM_COMMAND || process.execPath,
-      args: entry ? [entry] : [],
-      env: childEnv,
-      site: optionValue(env.LEETCODE_SITE) || 'global',
-      log: (level, msg) => { if (level === 'error') process.stderr.write(`upstream: ${msg}\n`); },
-    });
-    return raw;
-  }
+  // Tutor tools reach this proxy only after the Claude PreToolUse attestation is validated.
+  const site = optionValue(env.LEETCODE_SITE) || 'global';
+  const recovery = tutorRecovery(home, site, () => ctx, () => upstream);
+  const upstream = lazyUpstream(
+    (cookie) => makeUpstream(simulation ? MOCK_UPSTREAM : pinnedEntry, site, cookie),
+    () => simulation ? null : readCookie(site) || optionValue(env.TUTOR_LEETCODE_SESSION),
+    { onAuthFailure: recovery.failed },
+  );
 
   function launchFor(att) {
     // Seen live: a deferred tool called before ToolSearch loaded its schema reached the tutor without the hook's _attest.
@@ -181,7 +175,7 @@ function servePlugin() {
     try { cfg = JSON.parse(readFileSync(ctx.paths.config, 'utf8')); } catch { /* defaults */ }
     ctx.lang = optionValue(env.LEARNER_LANG) || cfg.lang || 'python3';
     ctx.premium = (optionValue(env.LEETCODE_PREMIUM) ?? String(Boolean(cfg.premium))) === 'true';
-    tutor = createTutor(ctx, { upstream: lazyUpstream(getRaw), launchFor });
+    tutor = createTutor(ctx, { upstream, launchFor, recovery });
     return tutor;
   }
 
@@ -197,7 +191,8 @@ function servePlugin() {
     },
   });
   const shutdown = async () => {
-    try { if (raw) await raw.close(); } catch { /* already gone */ }
+    recovery.close();
+    try { await upstream.close(); } catch { /* already gone */ }
     ctx?.close();
     process.exit(0);
   };

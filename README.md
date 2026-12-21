@@ -7,7 +7,7 @@ The design is in [DESIGN.md](docs/DESIGN.md) and [KNOWLEDGE.md](docs/KNOWLEDGE.m
 ## What runs where
 
 - **`learnctl`** (`dist/learnctl.js`, also `bin/learnctl` while the plugin is enabled), the harness. It sets up the learner home, keeps the catalog, starts each strict study session, and finalizes sessions afterwards.
-- **The tutor MCP server** (`dist/tutor.js`) offers nine tools: plan, episodes, records, hints, run, submit, reveal, close, and hypotheses. It runs the upstream [jinzcdev/leetcode-mcp-server](https://github.com/jinzcdev/leetcode-mcp-server) as its own child process. The agent never reaches LeetCode directly.
+- **The tutor MCP server** (`dist/tutor.js`) offers tools for sign-in status, planning, episodes, records, hints, running, submitting, revealing, closing, and hypotheses. It runs the upstream [jinzcdev/leetcode-mcp-server](https://github.com/jinzcdev/leetcode-mcp-server) as its own child process. The agent never reaches LeetCode directly.
 - **Hooks** (`dist/hook.js`) do four jobs:
   - capture your messages verbatim and turn requests such as "hint" or "show me the solution" into intent tokens;
   - attest tutor calls;
@@ -41,7 +41,7 @@ The plugin does nothing until a launch exists (INV-21). There are two kinds:
 
 2. Set the plugin's options: run `/plugin`, open leetcode-learn on the **Installed** tab and choose **Configure options**.
    - **Upstream LeetCode MCP server**: the `build/index.js` of your local build of the upstream server. Learn mode pins its tree hash the first time and refuses a changed tree.
-   - **LeetCode session cookie** (optional, kept in the secure credential store): passed only into the upstream server's environment. Leave it empty to use the cookie `learnctl auth set` stored in the OS keychain.
+   - **LeetCode session cookie** (optional, kept in the secure credential store): used when the tutor has no cookie for this site in the OS keychain.
    - **LeetCode site**, **Solution language**, **LeetCode Premium**.
    - **Simulation**: try everything against the mock judge in `test/mock/`, with no upstream and no cookie. Simulation evidence is never study data.
 
@@ -56,6 +56,24 @@ The plugin does nothing until a launch exists (INV-21). There are two kinds:
 4. Practise. You write and save each solution yourself, in your own editor, at `<learner home>/workspace/<episode_id>/solution.py`; the tutor names the exact path. Submits and reveals ask you to confirm.
 
 5. Leave learn mode with `/leetcode-learn:learn stop`, or end the session. Either closes the open episode and restores your tools.
+
+### Reconnect LeetCode
+
+When a Run or Submit is paused for sign-in, follow the notification displayed by the hook in Claude Code.
+
+1. If Chrome asks to connect, click **Allow**.
+2. Sign in to LeetCode in the new Chrome window. If you are already signed in, leave the window open while the tutor checks.
+3. Keep working in Claude. No “I’m logged in” message is needed. When you want to judge your code again, ask for a new Run or Submit. Submit still requires confirmation, and the blocked call is never sent automatically.
+
+Automatic recovery uses your regular Chrome profile on macOS for `leetcode.com`. It needs Chrome remote debugging enabled and the app hosting Claude Code allowed to access Google Chrome under **System Settings → Privacy & Security → Files & Folders**. The helper reads the LeetCode session from the window it opened. It checks the session before saving to Keychain, then the tutor checks independently before allowing judge calls. Disable the Chrome flow in plugin options or with `LEARN_BROWSER_RECONNECT=0` for a terminal-launched session.
+
+If the tutor stays paused, use the Terminal command shown by the hook to open the local prompt. You can also open it from the plugin directory:
+
+```bash
+node dist/learnctl.js auth refresh --request <id> --home "<learner home>"
+```
+
+The credential goes into the hidden system prompt. Add `--status` to check the request or `--later` to postpone it. `learnctl auth set --home "<learner home>" [--site global|cn]` also tells the tutor to check a replacement. On Windows, update the LeetCode sign-in in Claude plugin options and reload the plugin. If a submission may already have reached LeetCode before the failure, check submission history before asking for a new Submit.
 
 Outside learn mode, `/leetcode-learn:report`, `/leetcode-learn:map` and `/leetcode-learn:doctor` run `learnctl` on the same learner home.
 

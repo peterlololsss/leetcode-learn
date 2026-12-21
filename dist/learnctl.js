@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, readFileSy
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeCtx } from './lib/session.js';
+import { makeCtx, validateLaunch } from './lib/session.js';
 import { learnHome, homePaths, PLUGIN_ROOT, CATALOG_DIR, SKILLS_DIR, MOCK_UPSTREAM } from './lib/paths.js';
 import { transcriptHasAssistantTurns, LEARN_COMMAND } from './lib/inSession.js';
 import { readCatalog, catalogStatus } from './lib/catalog.js';
@@ -17,6 +17,9 @@ import { itemNodes } from './lib/content.js';
 import { templateById } from './lib/catalog.js';
 import { checkSkills, treeHash, upstreamHash } from './lib/integrity.js';
 import { readCookie, storeCookieInteractive } from './lib/secrets.js';
+import { getRefresh, moveRefresh, recordCredentialUpdate } from './lib/auth-refresh.js';
+import { launchChromeSignIn, leetCodeSignInPage } from './lib/browser-sign-in.js';
+import { recoverChromeSignIn } from './lib/chrome-auth.js';
 import { createUpstream } from './lib/upstream.js';
 import { uuid, sha256, pj, VERSION } from './lib/util.js';
 import { parse, UsageError, COMMANDS, topHelp, commandHelp } from './lib/learnctl/args.js';
@@ -180,11 +183,115 @@ async function cmdInit(o) {
 
 // ------------------------------------------------------------------ auth
 
-function cmdAuthSet() {
+function cmdAuthSet(o) {
+  const site = o.flags.site || readConfig(homePaths(o.home))?.site || 'global';
+  if (!SITES.has(site)) throw new UsageError('unknown LeetCode site', o.command);
   say('Paste your LEETCODE_SESSION cookie at the keychain prompt (input is hidden; learnctl never sees it).');
-  const ok = storeCookieInteractive();
+  const ok = storeCookieInteractive(site);
   say(ok ? 'Stored in the OS keychain.' : 'Not stored (no supported keychain tool, or it was cancelled).');
+  if (ok) {
+    try { recordCredentialUpdate(o.home, site); }
+    catch { warn('The credential was stored, but the tutor could not be notified.'); }
+  }
   return ok ? 0 : 1;
+}
+
+async function cmdAuthRefresh(o) {
+  const { request: id, status, later, browser } = o.flags;
+  if (!id || [status, later, browser].filter(Boolean).length > 1) throw new UsageError('provide a request ID and choose at most one mode', o.command);
+  if (browser !== undefined && !['chrome', 'manual'].includes(browser)) {
+    throw new UsageError('unknown browser; use chrome or manual', o.command);
+  }
+  const request = getRefresh(o.home, id);
+  if (!request) throw new Fail('Recovery request expired or was not found. Check the learner home from the tutor.');
+  if (status) { say(request.state); return 0; }
+  const isLaunchActive = () => withCtx(o, (ctx) => {
+    const launch = validateLaunch(ctx.db, request.launch, { now: ctx.now() });
+    return launch.ok && !launch.launch.simulation && launch.launch.session_id === request.session;
+  }, { readOnly: true });
+  if (!isLaunchActive()) throw new Fail('This recovery request belongs to an inactive tutor session.');
+  if (browser) return cmdBrowserSignIn(o, request, browser, isLaunchActive);
+  if (later) {
+    if (!['waiting_for_user', 'rejected', 'unavailable'].includes(request.state) ||
+        !moveRefresh(o.home, id, request.state, 'later')) throw new Fail('This request cannot be postponed now.');
+    say('LeetCode reconnect postponed. Local study is available.');
+    return 0;
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Fail('Open the credential prompt in an interactive terminal.');
+  if (!['darwin', 'linux'].includes(process.platform)) throw new Fail('Update the LeetCode credential in Claude plugin options and reload the plugin.');
+  if (!['waiting_for_user', 'later', 'rejected', 'unavailable'].includes(request.state) ||
+      !moveRefresh(o.home, id, request.state, 'updating')) throw new Fail('An update is already in progress or the request changed.');
+  say('Update the LeetCode credential in the system prompt. Cancel the prompt to return without updating.');
+  const stored = storeCookieInteractive(request.site, { timeout: 120_000 });
+  if (!moveRefresh(o.home, id, 'updating', stored ? 'stored' : 'waiting_for_user')) {
+    throw new Fail('The recovery request changed before verification could start.');
+  }
+  say(stored ? 'Credential stored. The tutor will verify sign-in.' : 'Credential update did not complete.');
+  return stored ? 0 : 1;
+}
+
+async function cmdBrowserSignIn(o, request, browser, isLaunchActive) {
+  if (!['waiting_for_user', 'later', 'rejected', 'unavailable'].includes(request.state)) {
+    throw new Fail('This request is already updating or verified. Use --status.');
+  }
+  const url = leetCodeSignInPage(request.site);
+  if (!url) throw new Fail('This recovery request has an unsupported LeetCode site.');
+  if (browser === 'manual') {
+    say('Open the official LeetCode sign-in page:');
+    say(url);
+    return 0;
+  }
+  const cfg = process.platform === 'darwin' && request.site === 'global' && request.state === 'waiting_for_user'
+    ? readConfig(homePaths(o.home)) : null;
+  if (cfg && !pinnedUpstreamProblem(cfg)) {
+    const isActive = () => getRefresh(o.home, request.id)?.state === 'waiting_for_user' && isLaunchActive();
+    const outcome = await recoverChromeSignIn({
+      isActive,
+      verify: (cookie) => verifyCredential(o, cfg, request.site, cookie, { start: 6000, read: 8000 }),
+      store: (cookie) => storeBrowserCredential(o, request, isActive, cookie),
+      signal: AbortSignal.timeout(Math.min(5 * 60_000, Math.max(0, request.expires - Date.now()))),
+    });
+    if (outcome === 'stored') {
+      say('Credential stored. The tutor will verify sign-in.');
+      return 0;
+    }
+    if (outcome !== 'no_connection' || !isActive()) {
+      say('Chrome credential update did not complete. The local credential prompt is still available.');
+      return 1;
+    }
+  }
+
+  if (!await launchChromeSignIn(request.site)) {
+    throw new Fail('Could not launch Chrome. Open the official sign-in page: ' + url);
+  }
+  say('Requested a new Chrome window for ' + url);
+  return 0;
+}
+
+function storeBrowserCredential(o, request, isActive, cookie) {
+  if (!isActive() || !moveRefresh(o.home, request.id, 'waiting_for_user', 'updating')) return false;
+  const store = spawnSync('/usr/bin/swift', [
+    path.join(PLUGIN_ROOT, 'dist', 'browser-session', 'keychain-store.swift'), 'LEETCODE_SESSION',
+  ], { input: cookie, stdio: ['pipe', 'ignore', 'ignore'], timeout: 20_000 });
+  const stored = store.status === 0;
+  return moveRefresh(o.home, request.id, 'updating', stored ? 'stored' : 'waiting_for_user') && stored;
+}
+
+async function verifyCredential(o, cfg, site, cookie, timeouts) {
+  const env = { PATH: o.env.PATH || '', HOME: o.env.HOME || '', LEETCODE_SESSION: cookie };
+  for (const k of Object.keys(o.env)) if (k.startsWith('MOCK_')) env[k] = o.env[k];
+  const up = createUpstream({
+    command: process.execPath, args: [cfg.upstream_entry], env, site, timeouts,
+  });
+  try {
+    await up.start();
+    return (await up.userStatus()).isSignedIn;
+  } catch (error) {
+    if (error?.code === 'auth') return false;
+    throw error;
+  } finally {
+    await up.close().catch(() => {});
+  }
 }
 
 async function cmdAuthCheck(o) {
@@ -193,23 +300,12 @@ async function cmdAuthCheck(o) {
   if (!cfg) throw new Fail(`${paths.config} missing; run learnctl init`);
   const problem = pinnedUpstreamProblem(cfg);
   if (problem) throw new Fail(`refusing to start the upstream: ${problem}`);
-  const cookie = o.env.LEARNCTL_NO_KEYCHAIN === '1' ? null : readCookie();
+  const cookie = o.env.LEARNCTL_NO_KEYCHAIN === '1' ? null : readCookie(cfg.site);
   if (!cookie) {
     say('not signed in');
     return 1;
   }
-  const env = { PATH: o.env.PATH || '', HOME: o.env.HOME || '', LEETCODE_SESSION: cookie };
-  for (const k of Object.keys(o.env)) if (k.startsWith('MOCK_')) env[k] = o.env[k];
-  const up = createUpstream({ command: process.execPath, args: [cfg.upstream_entry], env, site: cfg.site || 'global' });
-  let signedIn = false;
-  try {
-    await up.start();
-    signedIn = (await up.userStatus()).isSignedIn;
-  } catch {
-    signedIn = false;
-  } finally {
-    await up.close().catch(() => {});
-  }
+  const signedIn = await verifyCredential(o, cfg, cfg.site || 'global', cookie).catch(() => false);
   say(signedIn ? 'signed in' : 'not signed in');
   return signedIn ? 0 : 1;
 }
@@ -507,7 +603,7 @@ async function cmdStudy(o) {
       simulation: sim,
       command: [claudeBin(o.env), ...claudeArgs({ copyRoot: copyReal, mcpPath, settingsPath, model: o.flags.model })],
       cwd: ctx.paths.workspace,
-      env: { LEARN_HOME: home, LEARN_LAUNCH_ID: launchId },
+      env: { LEARN_HOME: home, LEARN_LAUNCH_ID: launchId, LEETCODE_SITE: cfg.site || 'global' },
       plugin_root: copyReal,
       mcp_config: mcpPath,
       settings: settingsPath,
@@ -527,7 +623,8 @@ async function cmdStudy(o) {
   const status = await new Promise((resolve) => {
     const onSig = () => {}; // the agent gets Ctrl-C; learnctl stays to finalize
     process.on('SIGINT', onSig);
-    const child = spawn(bin, args, { cwd: plan.cwd, env: claudeEnv(o.env, { home: plan.env.LEARN_HOME, launchId }), stdio: 'inherit' });
+    const env = claudeEnv(o.env, { home: plan.env.LEARN_HOME, launchId, site: plan.env.LEETCODE_SITE });
+    const child = spawn(bin, args, { cwd: plan.cwd, env, stdio: 'inherit' });
     child.on('error', (e) => { process.off('SIGINT', onSig); warn(`learnctl: cannot start ${bin}: ${e.code || e.message}`); resolve(-1); });
     child.on('exit', (code) => { process.off('SIGINT', onSig); resolve(code ?? 1); });
   });
@@ -872,6 +969,7 @@ function notInV1(o) {
 const HANDLERS = {
   init: cmdInit,
   'auth set': cmdAuthSet,
+  'auth refresh': cmdAuthRefresh,
   'auth check': cmdAuthCheck,
   'catalog build': cmdCatalogBuild,
   'catalog audit': cmdCatalogAudit,

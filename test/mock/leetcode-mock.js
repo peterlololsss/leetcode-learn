@@ -155,7 +155,8 @@ function simplified(s) {
 
 const env = process.env;
 const LOG = env.MOCK_LOG;
-const SIGNED_IN = env.MOCK_SIGNED_IN !== '0';
+const SIGNED_IN = env.MOCK_SIGNED_IN !== '0'
+  && (!env.MOCK_COOKIE_PREFIX || (env.LEETCODE_SESSION || '').startsWith(env.MOCK_COOKIE_PREFIX));
 const NO_AUTH = env.MOCK_NO_AUTH === '1';
 const sha256 = (t) => createHash('sha256').update(String(t)).digest('hex');
 
@@ -340,7 +341,7 @@ async function onCall(name, args) {
       const label = isSubmit ? 'Failed to submit solution' : 'Failed to run code';
       const s = bySlug.get(args.titleSlug);
       if (!s) return text({ error: label, message: `Problem ${args.titleSlug} not found` });
-      if (!SIGNED_IN) return text({ error: label, message: `POST https://leetcode.com/problems/${s.slug}/submit/: not authenticated or blocked (status 403)` });
+      if (!SIGNED_IN) return text({ error: label, message: 'Authentication required' });
       const script = parseScript(args.typedCode);
       if (script.sleepMs) await sleep(script.sleepMs);
       if (script.special === 'CRASH') process.exit(3);

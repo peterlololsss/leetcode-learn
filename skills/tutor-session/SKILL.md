@@ -66,7 +66,15 @@ When the learner asks about their progress or their map, follow these steps.
 | The learner parks an open problem | `close_episode(episode_id, "parked")` after they said so in their own words; the tutor re-queues it |
 | End | `session_plan()` again for the summary; relay it plainly |
 
-If a call is refused, relay the reason in one sentence and offer the alternative it names. A refusal is the protocol working, not an error to work around.
+For refusals unrelated to sign-in recovery, relay the reason in one sentence and offer the alternative it names. A refusal is the protocol working, not an error to work around.
+<!-- binding:end -->
+
+<!-- binding:begin id=session-sign-in-recovery -->
+## When LeetCode asks the learner to sign in
+
+- The hook displays the sign-in steps, official link when needed, and local prompt command directly in Claude Code. Leave those instructions to the hook. Do not quote, translate or recreate them in chat.
+- Keep local practice available while sign-in is pending. If the learner asks about status, say whether judge calls are paused. Do not ask them to confirm sign-in in chat or share credentials.
+- Judge only on a fresh learner request after recovery. Do not repeat a blocked Run or Submit on your own. Submit still requires the normal confirmation.
 <!-- binding:end -->
 
 <!-- pedagogy:begin id=answer-push -->

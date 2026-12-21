@@ -63,7 +63,9 @@ test('PENDING and STARTED', () => {
 test('upstream error payloads become ERROR with a class', () => {
   const a = normalizeVerdict({ error: 'Failed to submit solution', message: 'POST https://x/submit/: not authenticated or blocked (status 403)' });
   assert.equal(a.status, 'ERROR');
-  assert.equal(a.error_class, 'auth');
+  assert.equal(a.error_class, 'upstream');
+  assert.equal(classifyErrorMessage('LeetCode session expired'), 'auth');
+  assert.equal(classifyErrorMessage('status 403 blocked'), 'upstream');
   const b = normalizeVerdict({ error: 'Failed to run code', message: 'Problem nope not found' });
   assert.equal(b.error_class, 'not_found');
   const c = normalizeVerdict({ error: 'Failed to submit solution', message: 'Polling timed out for https://leetcode.com/submissions/detail/5/check/' });

@@ -38,6 +38,15 @@
   },
   "tools": [
     {
+      "name": "auth_refresh",
+      "description": "Check LeetCode sign-in and return the existing local recovery request or start one if sign-in is required. The local command completes recovery without further Claude calls. Never supply a credential in this tool or in chat.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "_attest": { "$ref": "#/attestSchema" } },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "session_plan",
       "description": "Today's plan, computed by code: the open episode first; then transfer probes (before any same-skill content this session); then due re-tests; then at most one integrity probe (fragile skill or open hypothesis); then new learning. Items are opaque planned_item_ids: no titles, modes or patterns. Also returns the evidence-derived learner summary. A learner's explicit deferral (a defer_requested token written by the hook) moves new learning ahead and is logged. view=map returns the evidence-derived personal map as text: per area, node levels (from solves) with check badges, the outer fringe (techniques ready to learn), the count of due checks, the learner's own links, and what changed since the last view. It is refused while any planned transfer probe of this session is unstarted ('after today's first problems'). At the first map view of a review cycle the result first asks the learner, from memory, which recently practised topics are solid; pass their words as self_assessment, and the map comes back with the differences. The HTML map is rendered outside the session by `learnctl map`.",
       "inputSchema": {

@@ -42,6 +42,12 @@
       ],
       "default": "global"
     },
+    "browser_reconnect": {
+      "type": "boolean",
+      "title": "Open Chrome when LeetCode sign-in expires",
+      "description": "On macOS, open one LeetCode sign-in window when Run or Submit needs it. If Chrome asks, click Allow so the tutor can check sign-in in the background.",
+      "default": true
+    },
     "language": {
       "type": "string",
       "title": "Solution language",

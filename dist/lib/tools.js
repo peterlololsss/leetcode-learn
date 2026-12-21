@@ -134,12 +134,11 @@ export function createTutor(ctx, deps) {
   // ------------------------------------------------------------------ session_plan
 
   async function ensureSessionImports(c) {
-    if (sessionImportDone === c.sessionId) return { signedIn: true };
-    let signedIn = true;
+    let signedIn = null;
     try {
       const st = await up.userStatus();
       signedIn = Boolean(st && st.isSignedIn);
-      if (signedIn) {
+      if (signedIn && sessionImportDone !== c.sessionId) {
         const known = new Set(db.prepare('SELECT slug FROM items').all().map((r) => r.slug));
         const seen = new Map(db.prepare('SELECT slug, history_status FROM item_exposure').all().map((r) => [r.slug, r.history_status]));
         const fresh = [];
@@ -156,9 +155,11 @@ export function createTutor(ctx, deps) {
           if (qs.length < 100) break;
         }
         if (fresh.length) emit(c, 'history_imported', { items: fresh }, { capture: 'observed', actor: 'harness' });
+        sessionImportDone = c.sessionId;
       }
-    } catch { /* upstream unavailable: plan from local state */ }
-    sessionImportDone = c.sessionId;
+    } catch (e) {
+      if (e.code === 'auth') signedIn = false;
+    }
     return { signedIn };
   }
 
@@ -180,7 +181,7 @@ export function createTutor(ctx, deps) {
       deferred: plan.deferred,
       summary: masked ? 'The summary is shown after the open problem is closed.' : plan.summary,
       signed_in: signedIn,
-      note: signedIn ? undefined : 'LeetCode sign-in expired: the learner runs `learnctl auth set` outside this session.',
+      note: signedIn === false ? 'LeetCode is signed out. You can continue with the local plan.' : undefined,
     });
   }
   const stripForLog = (e) => ({ planned_item_id: e.planned_item_id, kind: e.kind, mode: e.mode, format: e.format, goal: e.goal, slug: e.slug,
@@ -769,7 +770,18 @@ export function createTutor(ctx, deps) {
 
   // ------------------------------------------------------------------ dispatch
 
-  const HANDLERS = { session_plan, start_episode, record, request_hint, run, submit, reveal, close_episode, note_hypothesis };
+  async function auth_refresh(_args, c) {
+    guard(c.attested, 'no_attestation', 'Reconnecting requires an attested tool call.');
+    if (ctx.simulation) return { ok: true, status: 'simulation' };
+    try {
+      const status = await up.userStatus();
+      return { ok: true, status: status.isSignedIn ? 'signed_in' : 'auth_required' };
+    } catch (e) {
+      return { ok: true, status: e.code === 'auth' ? 'auth_required' : 'unavailable' };
+    }
+  }
+
+  const HANDLERS = { auth_refresh, session_plan, start_episode, record, request_hint, run, submit, reveal, close_episode, note_hypothesis };
 
   async function onCall(name, rawArgs = {}) {
     const args = { ...rawArgs };
@@ -789,15 +801,18 @@ export function createTutor(ctx, deps) {
       return { ok: false, code: 'no_launch', reason: 'leetcode-learn runs only inside `learnctl study`. Start with `learnctl study`.', phase: null, allowed_next: [] };
     }
     if (!HANDLERS[name]) return { ok: false, code: 'unknown_tool', reason: 'Unknown tool.', phase: null, allowed_next: [] };
-    try {
-      clockTick(c);
-      return await HANDLERS[name](args, c);
-    } catch (e) {
-      if (!(e instanceof GuardError)) throw e;
-      const open = openEp();
-      try { emit(c, 'guard_denied', { guard: e.code, reason: e.reason, tool: name }, { episode_id: open?.episode_id ?? null, slug: open?.slug ?? null }); } catch { /* best effort */ }
-      return { ok: false, code: e.code, reason: e.reason, phase: open?.phase ?? null, allowed_next: allowedNext(open, { hasSelfExplanation: open ? hasSelfExplanation(open.episode_id) : false }), ...e.extra };
-    }
+    const dispatch = async () => {
+      try {
+        clockTick(c);
+        return await HANDLERS[name](args, c);
+      } catch (e) {
+        if (!(e instanceof GuardError)) throw e;
+        const open = openEp();
+        try { emit(c, 'guard_denied', { guard: e.code, reason: e.reason, tool: name }, { episode_id: open?.episode_id ?? null, slug: open?.slug ?? null }); } catch { /* best effort */ }
+        return { ok: false, code: e.code, reason: e.reason, phase: open?.phase ?? null, allowed_next: allowedNext(open, { hasSelfExplanation: open ? hasSelfExplanation(open.episode_id) : false }), ...e.extra };
+      }
+    };
+    return deps.recovery ? deps.recovery.run(ctx.launch, sessionId, dispatch) : dispatch();
   }
 
   return { onCall, tools: toolDefs() };

@@ -239,7 +239,9 @@ test('the plugin tutor: inert without a learner home; refuses calls without a va
   let c = pluginTutor(m);
   try {
     await c.start({ timeoutMs: 15000 });
-    assert.equal((await c.listTools({ timeoutMs: 15000 })).length, 9);
+    const tools = await c.listTools({ timeoutMs: 15000 });
+    assert.equal(tools.length, 10);
+    assert.ok(tools.some((tool) => tool.name === 'auth_refresh'));
     assert.equal(body(await c.callTool('session_plan', {}, { timeoutMs: 15000 })).code, 'no_launch');
     assert.equal(existsSync(m.data), false, 'loading the plugin creates no learner home');
     await c.close();

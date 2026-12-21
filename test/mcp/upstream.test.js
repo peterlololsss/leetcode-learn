@@ -222,12 +222,15 @@ describe('createUpstream edge cases', () => {
     assert.deepEqual(await out.userStatus(), { isSignedIn: false, username: null });
     await assert.rejects(out.submit({ slug: 'two-sum', lang: 'python3', code: 'x' }), (e) => e.code === 'auth');
     await out.close();
-    const noAuth = mk({ MOCK_NO_AUTH: '1' });
-    await noAuth.start();
-    assert.equal(noAuth.hasAuthTools(), false);
-    await assert.rejects(noAuth.runCode({ slug: 'two-sum', lang: 'python3', code: 'x' }), (e) => e.code === 'auth' && /UPSTREAM_AUTH_UNAVAILABLE/.test(e.message));
-    assert.equal((await noAuth.getProblem('two-sum')).title, 'Two Sum');
-    await noAuth.close();
+    for (const [secret, code] of [[COOKIE, 'upstream'], ['', 'auth']]) {
+      const noAuth = mk({ MOCK_NO_AUTH: '1', LEETCODE_SESSION: secret });
+      await noAuth.start();
+      try {
+        assert.equal(noAuth.hasAuthTools(), false);
+        await assert.rejects(noAuth.runCode({ slug: 'two-sum', lang: 'python3', code: 'x' }), (e) => e.code === code && /does not expose/.test(e.message));
+        assert.equal((await noAuth.getProblem('two-sum')).title, 'Two Sum');
+      } finally { await noAuth.close(); }
+    }
   });
 
   test('client-side timeout and crash map to UpstreamError codes', async () => {

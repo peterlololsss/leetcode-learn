@@ -28,9 +28,14 @@ Never modifies your Claude Code configuration: it lists (names only) other LeetC
 ~/.claude.json, which learner sessions deny. Prints a suggested scheduler entry instead of installing one.`,
   },
   'auth set': {
-    flags: {},
-    usage: 'learnctl auth set',
-    help: 'Store or rotate the LEETCODE_SESSION cookie in the OS keychain. The platform tool prompts for it with hidden input.',
+    flags: { site: 's' },
+    usage: 'learnctl auth set [--home DIR] [--site global|cn]',
+    help: 'Store or rotate the LEETCODE_SESSION cookie in the OS keychain. The platform tool prompts for it with hidden input. A tutor waiting for credentials in the specified learner home will verify the update.',
+  },
+  'auth refresh': {
+    flags: { request: 's', status: 'b', later: 'b', browser: 's' },
+    usage: 'learnctl auth refresh --request ID [--home DIR] [--status|--later|--browser chrome|manual]',
+    help: 'Open the OS credential prompt for a pending tutor recovery request. Use --status to see its state or --later to postpone it. Use --browser chrome to recover through an authorized Chrome connection on macOS or open the leetcode.com sign-in window. Use --browser manual to show the sign-in link.',
   },
   'auth check': {
     flags: {},

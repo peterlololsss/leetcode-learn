@@ -3,16 +3,17 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const SERVICE = 'leetcode-learn';
-const ACCOUNT = 'LEETCODE_SESSION';
+const accountFor = (site) => site === 'cn' ? 'LEETCODE_SESSION_CN' : 'LEETCODE_SESSION';
 
 /** Read the cookie, or null when none is stored or no keychain is available. */
-export function readCookie() {
+export function readCookie(site = 'global') {
+  const account = accountFor(site);
   try {
     if (process.platform === 'darwin') {
-      return execFileSync('security', ['find-generic-password', '-s', SERVICE, '-a', ACCOUNT, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+      return execFileSync('security', ['find-generic-password', '-s', SERVICE, '-a', account, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }).trim() || null;
     }
     if (process.platform === 'linux') {
-      return execFileSync('secret-tool', ['lookup', 'service', SERVICE, 'key', ACCOUNT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+      return execFileSync('secret-tool', ['lookup', 'service', SERVICE, 'key', account], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }).trim() || null;
     }
   } catch { /* not stored */ }
   return null;
@@ -23,13 +24,14 @@ export function readCookie() {
  * value never passes through argv, this process or a shell history.
  * @returns {boolean} true on success
  */
-export function storeCookieInteractive() {
+export function storeCookieInteractive(site = 'global', { timeout } = {}) {
+  const account = accountFor(site);
   if (process.platform === 'darwin') {
-    const r = spawnSync('security', ['add-generic-password', '-U', '-s', SERVICE, '-a', ACCOUNT, '-w'], { stdio: 'inherit' });
+    const r = spawnSync('security', ['add-generic-password', '-U', '-s', SERVICE, '-a', account, '-w'], { stdio: 'inherit', timeout });
     return r.status === 0;
   }
   if (process.platform === 'linux') {
-    const r = spawnSync('secret-tool', ['store', '--label=leetcode-learn LEETCODE_SESSION', 'service', SERVICE, 'key', ACCOUNT], { stdio: 'inherit' });
+    const r = spawnSync('secret-tool', ['store', '--label=leetcode-learn LEETCODE_SESSION', 'service', SERVICE, 'key', account], { stdio: 'inherit', timeout });
     return r.status === 0;
   }
   return false;

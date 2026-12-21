@@ -57,8 +57,8 @@ export class UpstreamError extends Error {
  */
 export function classifyErrorMessage(message) {
   const m = String(message ?? '');
-  if (/auth|not authenticated|sign(ed)? ?in|log(ged)? ?in|csrf|session|status 40[13]|blocked|credential/i.test(m)) return 'auth';
   if (/timed out|timeout/i.test(m)) return 'timeout';
+  if (!/\bor blocked\b/i.test(m) && /\b(?:unauthorized|authentication required|not authenticated|not logged in|not signed in|session (?:has )?expired|invalid (?:session|credentials)|(?:status|HTTP) 401)\b/i.test(m)) return 'auth';
   if (/not found|status 404|does not exist|no such/i.test(m)) return 'not_found';
   return 'upstream';
 }
@@ -305,7 +305,7 @@ function mapClientError(e, what, secret) {
     if (e.code === 'timeout') return new UpstreamError('timeout', `${what}: ${e.message}`);
     if (e.code === 'crash' || e.code === 'closed') return new UpstreamError('crash', `${what}: ${e.message}`);
     if (e.code === 'rpc') {
-      const code = e.rpcCode === -32602 && /unknown tool/i.test(e.message) ? 'auth' : classifyErrorMessage(e.message);
+      const code = classifyErrorMessage(e.message);
       return new UpstreamError(code === 'timeout' ? 'upstream' : code, `${what}: ${redact(e.message, secret)}`);
     }
   }
@@ -349,7 +349,7 @@ export function createUpstream({ command, args = [], env = {}, site = 'global', 
   async function call(tool, args, timeoutMs) {
     const c = ensure();
     if (toolNames && !toolNames.includes(tool)) {
-      const code = AUTH_TOOLS.includes(tool) ? 'auth' : 'upstream';
+      const code = AUTH_TOOLS.includes(tool) && !secret ? 'auth' : 'upstream';
       throw new UpstreamError(code, `upstream does not expose ${tool}${code === 'auth' ? ' (UPSTREAM_AUTH_UNAVAILABLE)' : ''}`);
     }
     let result;
@@ -512,8 +512,9 @@ export function createUpstream({ command, args = [], env = {}, site = 'global', 
     /** @returns {Promise<{isSignedIn: boolean, username: string|null}>} */
     async userStatus() {
       const data = await call('get_user_status', {}, T.read);
-      const s = data?.status ?? {};
-      return { isSignedIn: Boolean(s.isSignedIn), username: s.username || null };
+      const s = data?.status;
+      if (typeof s?.isSignedIn !== 'boolean') throw new UpstreamError('upstream', 'LeetCode returned an invalid sign-in status.');
+      return { isSignedIn: s.isSignedIn, username: s.username || null };
     },
     /**
      * @param {{offset?: number, limit?: number}} [p]

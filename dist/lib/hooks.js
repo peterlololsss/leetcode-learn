@@ -21,6 +21,8 @@ import { checkSkills } from './integrity.js';
 import { learnerSummary, servableDueNodes } from './planner.js';
 import { sha256, VERSION, DAY_MS } from './util.js';
 import { PLUGIN_ROOT, learnHome, homePaths, langExt } from './paths.js';
+import { pendingRefresh, claimRefreshNotice } from './auth-refresh.js';
+import { leetCodeSignInPage } from './browser-sign-in.js';
 
 const ASK_TOOLS = /__(submit|reveal)$/;
 
@@ -160,15 +162,68 @@ export function upstreamDirect(ctx, input, env) {
 }
 
 /** H3b: attest a tutor call with a single-use nonce. submit and reveal stay `ask` so the learner confirms. */
-export function tutorAttest(ctx, input, env) {
+export function tutorAttest(ctx, input, env, {
+  openReconnect = startBrowserReconnect, platform = process.platform,
+} = {}) {
   const now = ctx.now();
   const v = launchFor(ctx, env, now, input);
   if (!v.ok) return null;
+  if (!v.launch.simulation && /__(run|submit)$/.test(String(input.tool_name))) {
+    const scope = { launch: v.launch.launch_id, session: input.session_id, site: env.LEETCODE_SITE || pluginOptions(env).site || 'global' };
+    const request = pendingRefresh(ctx.home, scope, now);
+    if (request) {
+      const notify = claimRefreshNotice(ctx.home, request.id, now);
+      const preference = env.LEARN_BROWSER_RECONNECT ?? env.CLAUDE_PLUGIN_OPTION_BROWSER_RECONNECT;
+      const useChrome = request.state === 'waiting_for_user' && scope.site === 'global' && platform === 'darwin' &&
+        !['0', 'false'].includes(preference);
+      const prefix = 'leetcode-learn: ';
+      const reason = request.state === 'stored'
+        ? 'Checking LeetCode sign-in.'
+        : 'LeetCode sign-in recovery is pending.';
+      let notice = reason;
+      if (notify && !['stored', 'updating'].includes(request.state)) {
+        const fallback = platform === 'win32'
+          ? 'Update your LeetCode sign-in in Claude plugin options, then reload the plugin.'
+          : 'Open the local sign-in prompt in Terminal.\n' + reconnectPromptCommand(ctx.home, request.id, env);
+        if (useChrome) {
+          openReconnect(ctx.home, request.id, env);
+          notice = 'If Chrome asks, click Allow. Sign in in the new LeetCode window. No reply needed.\n'
+            + 'If the tutor stays paused, ' + fallback[0].toLowerCase() + fallback.slice(1);
+        } else {
+          const loginPage = leetCodeSignInPage(scope.site);
+          notice = request.state === 'rejected' ? 'LeetCode could not verify your sign-in.' : 'LeetCode needs you to sign in again.';
+          if (loginPage) notice += '\nSign in at ' + loginPage;
+          notice += '\n' + fallback;
+        }
+      }
+      return { ...(notify ? { systemMessage: prefix + notice } : {}),
+        hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: prefix + reason } };
+    }
+  }
   const nonce = randomBytes(16).toString('hex');
   writeAttestation(ctx.db, { nonce, sessionId: input.session_id, toolUseId: input.tool_use_id, nowMs: now, launchId: v.launch.launch_id });
   const updatedInput = { ...(input.tool_input || {}), _attest: { session_id: input.session_id, tool_use_id: input.tool_use_id, nonce } };
   const decision = ASK_TOOLS.test(String(input.tool_name)) ? 'ask' : 'allow';
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: decision === 'ask' ? 'This creates a real judge result on your LeetCode account (or shows the solution). Confirm?' : 'tutor call attested', updatedInput } };
+}
+
+function reconnectPromptCommand(home, id, env) {
+  const executable = path.join(env.CLAUDE_PLUGIN_ROOT || PLUGIN_ROOT, 'dist', 'learnctl.js');
+  const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+  return ['node', quote(executable), 'auth', 'refresh', '--request', quote(id), '--home', quote(home)].join(' ');
+}
+
+function startBrowserReconnect(home, id, env) {
+  const executable = path.join(env.CLAUDE_PLUGIN_ROOT || PLUGIN_ROOT, 'dist', 'learnctl.js');
+  const childEnv = {};
+  for (const key of ['PATH', 'HOME', 'TMPDIR', 'SystemRoot', 'USERPROFILE', 'DISPLAY', 'WAYLAND_DISPLAY',
+    'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'XAUTHORITY']) {
+    if (env[key]) childEnv[key] = env[key];
+  }
+  const child = spawn(process.execPath, [executable, 'auth', 'refresh', '--request', id, '--home', home, '--browser', 'chrome'],
+    { detached: true, stdio: 'ignore', windowsHide: true, env: childEnv });
+  child.on('error', () => {}); // The hook's terminal fallback remains available.
+  child.unref();
 }
 
 // ------------------------------------------------------------------ H6 Stop
