@@ -7,10 +7,10 @@ This is a design extension of [DESIGN.md](DESIGN.md), written after the decision
 - research/09: which learning activities fit which kind of knowledge, with verdicts for adults practising algorithms.
 
 **Concrete files:**
-- the catalog spec and seed in skeleton/leetcode-learn/catalog/;
-- the knowledge-graph tables and views in schema.sql;
-- the tutor tools;
-- the check-episode skill.
+- the catalog spec and seed in [skeleton/leetcode-learn/catalog/](../catalog/README.md);
+- the knowledge-graph tables and views in [schema.sql](../server/schema.sql);
+- the [tutor tools](../server/tutor-tools.json);
+- the [check-episode skill](../skills/check-episode/SKILL.md).
 
 ---
 
@@ -35,7 +35,7 @@ This is a design extension of [DESIGN.md](DESIGN.md), written after the decision
    - A concept map built from memory was no better than plain recall (Blunt & Karpicke 2014).
    - So the learning comes from the retrieval; the map is the receipt (09 §2.1).
 4. **Structure chooses; evidence decides, and in v1 structure chooses very little.**
-   - The only edges any code reads to plan are hard prerequisites between skills and techniques. Until a person audits the catalog, those are the 12 curricular skill edges.
+   - The only edges any code reads to plan are hard prerequisites between skills and techniques. Those are the 12 curriculum-sourced skill edges; model-proposed edges stay inert until a review covers them.
    - Encompassing credit, placement inference and contrast scheduling are **cut from v1** (§12): none had evidence or a test that could decide them.
 5. **The map display is a UX feature until shown otherwise.**
    - Open-learner-model studies mostly report effects on perception and engagement. The learning gain that does exist came with self-assessment *before* the model was shown (Long & Aleven 2013, N = 122).
@@ -62,7 +62,7 @@ This is a design extension of [DESIGN.md](DESIGN.md), written after the decision
 |---|---|---|
 | A node is | a proposition extracted by an LLM from teacher prose | a curated knowledge component of one of eight kinds, with teaching content and allowed evidence forms |
 | An edge is | a jointly entailing "reasoning chain" | one of six typed relations. In v1 only hard `requires` is read to plan. Every other edge is teaching content or map layout |
-| Who writes it | extractor and auditor LLMs, after each lesson | a versioned catalog under human audit. The learner writes their own links. **The model writes nothing** |
+| Who writes it | extractor and auditor LLMs, after each lesson | a versioned catalog, written by models and reviewed by an independent model before learners use it. The learner writes their own links. **The model writes nothing** |
 | Learner state | none, by its own docs | levels computed from code-attributed judge verdicts; badges from code-graded checks |
 | A wrong explanation | enters the graph | cannot enter. Tutor prose is never stored as knowledge, and leaks are audited (DESIGN §3.4.1) |
 | It grows with | lesson prose | evidence, and closed-book links the learner states |
@@ -108,11 +108,11 @@ The catalog ships in the plugin as three JSON files:
 
 `learnctl catalog build` validates them with `validate_catalog.py` and loads them into the database:
 - **6 tables:** `kc`, `kc_edge`, `item_approach`, `approach_kc`, `item_transform`, `check_template`;
-- **3 columns** on `items`: `surface`, `audited`, `approaches_complete`;
-- **a catalog-level audit flag** on `catalog_versions`;
+- **2 columns** on `items`: `surface`, `reviewed`;
+- **the reviewed cores** on `catalog_versions` (`reviewed_cores`);
 - **views:**
   - `v_kc_edge` (live edges);
-  - `v_item_approach_live` (approaches of audited items);
+  - `v_item_approach_live` (approaches of reviewed items);
   - `skill_intro_order` (derived from `kc_edge`, so the planner and the fringe can't disagree);
   - `v_node_level`, `v_frontier`, `v_personal_map`.
 
@@ -121,10 +121,10 @@ Every event carries the catalog hash, and a new catalog version triggers a full 
 **Enforcement tier.** Each episode records its launch mode: `isolated` (`learnctl study`: tools removed) or `in_session` (learn mode in a normal session: tools denied by hooks; DESIGN §3.6.1). The report and the map show the two apart, and analyses must not pool them.
 
 **Audit gates.**
-- `learnctl study` **refuses an unaudited catalog**; Tier 0 simulation is the only exception.
-- Approaches of unaudited items never give credit (`v_item_approach_live`).
-- Model-proposed edges (`source = llm_proposed`) are inert until audited (`v_kc_edge`).
-- A trial core (`catalog/cores/`) is audited either by a person (`learnctl core apply --auditor`) or, when no person can audit it, from its shipped model review (`learnctl core apply --model-review`). The review must cover exactly the current core file and audit packet. The overlay, the doctor, `study` and the report all say that no person audited the core, and evidence from it is provisional.
+- `learnctl study` **refuses a core its review does not cover**; Tier 0 simulation is the only exception.
+- Approaches of unreviewed items never give credit outside Tier 0 simulation (`v_item_approach_live`).
+- Model-proposed edges (`source = llm_proposed`) are inert until a shipped review covers them (`v_kc_edge`); none does yet. The 12 curriculum-sourced hard `requires` edges are live as shipped.
+- A trial core (`catalog/cores/`) was written by models and reviewed by an independent model; its record (`catalog/cores/reviews/<id>.json`) pins the core file and the digest of its content rows. At catalog install, each core whose record verifies marks its items, reserves and templates `reviewed`. `learnctl study` and learn mode refuse a core its review does not cover, except in Tier 0 simulation. `learnctl core use` chooses the core; learn mode chooses the built-in one on first start.
 
 ### 3.2 Nodes
 
@@ -145,7 +145,7 @@ Separating the lists stops ordinary speech ("一堆", "let me set that aside") f
 
 | Edge | Means | Read by code in v1? |
 |---|---|---|
-| `requires` (hard) | B needs A to be learnable | **yes**: the outer fringe. ≤ 20, pointing only at laddered, in-scope nodes (R17). Live: the 12 skill edges; the ≤ 8 leaf edges become live after audit |
+| `requires` (hard) | B needs A to be learnable | **yes**: the outer fringe. ≤ 20, pointing only at laddered, in-scope nodes (R17). Live: the 12 skill edges; the ≤ 8 leaf edges become live once a review covers them |
 | `requires` (soft) | introduce A before B within a skill | no: teaching order for the audit and the map layout |
 | `encompasses` (weight) | practising A exercises B | no: kept for a later, per-node randomized test of implicit review credit |
 | `uses` | A's procedure uses structure B | no: teaching content and map layout |
@@ -172,8 +172,7 @@ Items also carry:
 - `surface`: transfer items come from a different surface;
 - `title_leaks`: such items never go to transfer;
 - `pool` and `variant_group`;
-- `audited`: a person checked the approach mapping;
-- `approaches_complete`: an audited claim that every accepted solution uses a listed approach.
+- `reviewed`: a core's model review covers the item (computed at catalog install).
 
 `verified` only says the slug exists on LeetCode.
 
@@ -193,18 +192,18 @@ The model explains *from* this content instead of improvising. That removes Lear
 
 ### 3.6 The seed
 
-A model-drafted seed is in skeleton/leetcode-learn/catalog/. It passes `validate_catalog.py` (rules R1–R20) with **0 errors**.
+A model-drafted seed is in [skeleton/leetcode-learn/catalog/](../catalog/README.md). It passes `validate_catalog.py` (rules R1–R20) with **0 errors**.
 
 | | Seed |
 |---|---|
 | Nodes | **207**: 12 areas, 25 skills, 75 techniques, 20 data structures, 28 optimization moves, 12 modelling, 10 analysis, 12 implementation, 8 math, 5 habits (3 out of scope). 152 carry leak terms |
-| Edges | **311**. **Live decision edges: 12** (the skill-level `requires`). 299 model-proposed edges are inert until audited |
+| Edges | **311**. **Live decision edges: 12** (the skill-level `requires`). 299 model-proposed edges are inert until a review covers them |
 | Items | **186**: 29 Easy, 125 Medium, 32 Hard. 130 general, 51 transfer reserve, 5 worked examples (one reserve moved to the worked-example pool for the trial core). 93 with ≥ 2 passing approaches; 46 with a slower approach that fails (the source of `optimize` evidence); 27 with technique-naming titles, kept out of transfer. 138 slugs found through LeetCode's API; the other 48 match real problems on manual review |
-| Approaches | 359 approaches with 542 node rows. 293 credit a skill. **Nothing is audited**, so none is live outside simulation |
+| Approaches | 359 approaches with 542 node rows. 293 credit a skill. Only the reviewed core's items (44) are live outside simulation |
 | Check templates | **20**. Active in v1: 9 trace, 1 operation-profile classify, 4 counterexample. The 6 cost templates are kept for later |
 
-**Warnings left for the human audit:**
-- **28 passing approaches have no signature**, so code can't attribute them (R15). They give credit only after an audit marks the item `approaches_complete`.
+**Warnings left for review:**
+- **28 passing approaches have no signature**, so code can't attribute them (R15); a submission using one credits nothing.
 - **21 signature pairs are nested with different cores**; these under-credit.
 - **Coverage gaps:**
   - `topological-sort` and `weighted-graph` have fewer than 4 items whose every passing approach credits them;
@@ -252,9 +251,7 @@ attribute(item, file):
   sig_ok = {a in live_approaches(item) : signature(a) != ∅ and signature(a) ⊆ F}
   if |sig_ok| = 1:  credit core_laddered(a) and skill(a)
   if |sig_ok| > 1:  credit ⋂ core_laddered(a) over sig_ok; a skill only if all share it
-  if |sig_ok| = 0:  UNKNOWN: credit nothing,
-                    unless audited(item) and approaches_complete(item):
-                        credit ⋂ core_laddered(a) over approaches with passes != false
+  if |sig_ok| = 0:  UNKNOWN: credit nothing
 ```
 
 **Revised after Tier 0 round 1** (IMPLEMENTATION.md §1):
@@ -285,13 +282,13 @@ attribute(item, file):
 **Guards that make these rules hold (finding 2):**
 - `submit` is **refused after the first AC** of an episode.
 - The consolidation contrast is never the `to_approach` of a transform from the learner's attributed approach. When a faster approach exists, the tutor offers an optimize follow-up that says only that a faster approach exists.
-- `parked` needs the learner's own intent token. `abandoned` is written only by the clock (finding 20).
+- `parked` needs the learner's own words: a whole sentence that asks to stop, quoted from their current or previous message (`asked`). `abandoned` is written only by the clock or at session end, and never after Accepted: that is stored as `ac` (finding 20).
 
 **The defect this fixes:** a brute-force AC on a sliding-window item used to credit `sliding-window`. It now credits only the brute force's nodes, and a technique gets ladder credit only through the one skill its approach names (finding 6).
 
 ### 4.3 Checks: measurement, with badges
 
-A check is a 2–5-minute episode (`format = check`, `mode = retrieval`, phases PRESENTED → ANSWERED → CLOSED), run by the check-episode skill. v1 runs three forms:
+A check is a 2–5-minute episode (`format = check`, `mode = retrieval`, phases PRESENTED → ANSWERED → CLOSED), run by the [check-episode skill](../skills/check-episode/SKILL.md). v1 runs three forms:
 
 | Form | Example | Grader |
 |---|---|---|
@@ -324,7 +321,7 @@ Whether check results predict later solves on the same nodes is a Tier 1 questio
 **For technique, ds and transform nodes, the INV-12 gates apply verbatim** (DESIGN §3.5), using eligible attributed solves that credit the node:
 - `learned`: independent ACs on ≥ 2 distinct items, ≥ 1 of them sanitized, ≥ 1 of about Medium difficulty.
 - `retained`: learned, plus a timed, sanitized, independent AC ≥ 7 days later, under DESIGN's delay conditions.
-- `transferable`: retained, plus timed independent ACs on ≥ 2 unseen, unlabeled, interleaved items on ≥ 2 days, from audited reserve rows, under the ≥ 3-eligible condition.
+- `transferable`: retained, plus timed independent ACs on ≥ 2 unseen, unlabeled, interleaved items on ≥ 2 days, from reviewed reserve rows, under the ≥ 3-eligible condition.
 - **Diagnostic episodes never count toward `transferable`** (finding 4).
 
 The same words therefore mean the same evidence on every node and on the 25 skills. Content kinds have no level in v1.
@@ -441,8 +438,8 @@ This is the one ordered list. DESIGN §3.5, the `session_plan` description and t
 The knowledge base changes **only through `learnctl catalog`** and a version bump, never in a session. This mirrors skill self-update (DESIGN §3.7).
 
 - **Audits.**
-  - A person audits items (approach mappings, `approaches_complete`), edges and templates; the catalog-level flag records who audited what, and when.
-  - LLM proposals stay inert until audited: 08 found no measured accuracy for LLM-built prerequisite graphs on algorithms (08 §8).
+  - A core's model review covers its items (approach mappings), reserves and templates; catalog install marks them reviewed. No person audits rows: the plugin's only user is its learner.
+  - LLM-proposed edges stay inert until a review covers them: 08 found no measured accuracy for LLM-built prerequisite graphs on algorithms (08 §8).
 - **Data-driven proposals** come from the pooled, opt-in event log:
   - learning-curve split and merge;
   - edge validation: a hard `requires` stays only if learned-A predicts success on B beyond B's base rate;
@@ -518,12 +515,12 @@ The proxy is still justified on Claude Code alone. It closes the upstream `probl
 
 | Component | What it does that a simpler design can't | Simpler alternative and why it fails | Kill test |
 |---|---|---|---|
-| Typed domain graph (catalog + 6 tables + audit gates) | evidence about structures and optimization moves; vetted teaching content; parsing and leak lexicons | the 25-skill list + Q-matrix: it can't see structures or moves, and it mis-credits alternative approaches | §7 rows |
+| Typed domain graph (catalog + 6 tables + review gates) | evidence about structures and optimization moves; vetted teaching content; parsing and leak lexicons | the 25-skill list + Q-matrix: it can't see structures or moves, and it mis-credits alternative approaches | §7 rows |
 | Code-only approach attribution | credits what the file shows, for every judged submission | one label per item | §7, Tier 0 |
 | Checks (3 forms; badges only) | measures understanding the judge can't see, graded by code, without inflating levels | LLM-graded explanations (a constraint-2 violation), or nothing | Tier 1 validity; if checks never predict solves, cut them |
 | `kc_state`, `learner_link` projections | the map | none: projections of existing events | – |
 | Map: text view + `learnctl map` | an OLM with recall first, as the user asked | a summary line | §10 harm rule; usage threshold for HTML |
-| Hard `requires` (≤ 20; 12 live until audit) | readiness | no edges: the planner can't sequence new material | §7 fringe row |
+| Hard `requires` (≤ 20; 12 live as shipped) | readiness | no edges: the planner can't sequence new material | §7 fringe row |
 | INV-21 launch check | protects ordinary coding sessions | trusting `--plugin-dir` alone | none: it costs about nothing |
 
 **Cut from v1** (each can return only behind a pre-registered test):
@@ -596,10 +593,10 @@ This is derived from the seed rows and the rules above; Tier 0 runs it as a fixt
 
 **Open risks:**
 
-- **The seed is model-drafted and unaudited.** `learnctl study` refuses it outside Tier 0 simulation.
+- **The seed is model-drafted, and only the trial core is reviewed.** `learnctl study` refuses an uncovered core outside Tier 0 simulation.
 - **Attribution depends on the feature extractor and on signatures.**
   - Non-essential signature tokens under-credit; e.g. the seed's window signature includes `hash_map`, so a window written with a set is `UNKNOWN`.
-  - The audit and the per-item `UNKNOWN` rate are the corrective.
+  - Review and the per-item `UNKNOWN` rate are the corrective.
   - v1 attributes Python only.
 - **Granularity.** 75 technique leaves against research/08's advice to grow past 25 only after split tests. The 25-skill ladder stays the headline claim, and leaf levels use the same gates. Learning-curve refinement (§9) decides splits and merges on pooled data.
 - **Checks may not be valid measures.** That is why they are badges.
@@ -612,7 +609,7 @@ This is derived from the seed rows and the rules above; Tier 0 runs it as a fixt
 
 | Finding (severity) | Change |
 |---|---|
-| 1 `UNKNOWN` over-credited; empty signatures matched anything (critical) | `UNKNOWN` credits nothing, except on audited, complete approach lists; empty signatures never match; R15 lists them |
+| 1 `UNKNOWN` over-credited; empty signatures matched anything (critical) | `UNKNOWN` credits nothing; empty signatures never match; R15 lists them |
 | 2 the tutor showed the faster approach, then credited it as independent (critical) | `submit` closes after the first AC; the contrast is never a transform's `to_approach`; a shown `to_approach` makes optimize episodes `assisted(contrast)` |
 | 3 the map review primed probes (critical) | map and self-assessment refused while probes are unstarted; probes only before any other episode, check or map view; due checks shown as a count |
 | 4 the per-kind gates were weaker than INV-12 (critical) | INV-12 verbatim for every laddered kind; checks give badges only; diagnostics never count toward transferable; content kinds have no level |
@@ -625,11 +622,11 @@ This is derived from the seed rows and the rules above; Tier 0 runs it as a fixt
 | 12 aliases doubled as the leak lexicon | separate `leak_terms` with R18 rules |
 | 13 link feedback could preview reserve items | named unseen items become exposed and get "noted" only; no links in REVEALED or in map review; two statuses |
 | 14 content edges drove code; caps counted inert edges | only hard `requires` is read in v1; anything read becomes a decision edge; caps over live edges |
-| 15 approach mappings had no audit flag | `items.audited`, `approaches_complete`, catalog-level audit, `v_item_approach_live`; `learnctl study` refuses unaudited catalogs |
+| 15 approach mappings had no audit flag | `items.reviewed` from a core's model review, `v_item_approach_live`; `learnctl study` refuses a core its review does not cover |
 | 16 placement inference and the fringe were broken | inference cut; fringe restricted to techniques with items; R17 |
 | 17 Tier 1 kill rules were undecidable | rules restated with margins, N and defaults; the map ablation holds self-assessment constant; links get no randomized test |
 | 18 B's map was a straw man | B's map optional, chosen by B's own fidelity and cost; the map question answered within C |
 | 19 INV-21 accepted stale launches | open, unexpired launch bound to the plugin root and session; refuses double loads; H3a stays fail-closed; explicit env |
-| 20 model-chosen close reasons created lapses | `parked`, `seen_before` and `no_first_step` never lapse; `parked` needs a learner token; `abandoned` only from the clock |
+| 20 model-chosen close reasons created lapses | `parked`, `seen_before` and `no_first_step` never lapse; `parked` needs a learner token; `abandoned` only from the clock or session end, never after Accepted |
 | 21 over-engineering | the cuts in §12 |
 | 22–31 (minor) | vocabulary unified (`resolve`; skill forms; transform `solve`); check episodes fit the schema (nullable slug, `ANSWERED`, `check_dispute`); DESIGN tables and session order updated; Codex lines removed from v1 text; `skill_intro_order` derived from `kc_edge`; `map/` Read-denied; optimize-offer wording; counts corrected; intake self-ratings removed; template credit narrowed |

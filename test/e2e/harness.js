@@ -73,15 +73,16 @@ export function setup(o = {}) {
   }
   const calls = [];
   const upstream = fakeUpstream(calls, o.problem);
-  const tutor = createTutor(ctx, { upstream, extract: o.extract });
-  const env = { LEARN_LAUNCH_ID: launchId, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, PATH: process.env.PATH, HOME: process.env.HOME };
+  const tutor = createTutor(ctx, { upstream, extract: o.extract, sleep: async (ms) => { s.slept.push(ms); t += ms; } });
+  // No real Chrome profile, Chrome window or credential store, unless a test asks for one of its own.
+  const env = { LEARN_LAUNCH_ID: launchId, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, PATH: process.env.PATH, HOME: home, LEARN_BROWSER_RECONNECT: '0', LEARNCTL_NO_KEYCHAIN: '1' };
   const transcript = path.join(home, 'transcript.jsonl');
   writeFileSync(transcript, '');
   HOOKS['session-start'](ctx, { session_id: sessionId, source: 'startup', transcript_path: transcript }, env);
   let n = 0;
 
   const s = {
-    home, ctx, db: ctx.db, env, sessionId, launchId, calls, transcript,
+    home, ctx, db: ctx.db, env, sessionId, launchId, calls, transcript, slept: [],
     now: () => t,
     advance(ms) { t += ms; },
     /** The learner types a message (H2). */

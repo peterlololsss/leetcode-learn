@@ -339,8 +339,6 @@ def main():
         src = e.get("source")
         if not isinstance(src, str) or not SOURCE_RE.match(src):
             err("R5", "%s: bad source %r" % (tag, src))
-        if not isinstance(e.get("audited"), bool):
-            err("R5", "%s: audited must be a boolean" % tag)
         key = (t, a, b)
         if key in seen_edges:
             err("R5", "%s: duplicate edge" % tag)
@@ -591,7 +589,7 @@ def main():
 
     # ---------------- R15 (WARN): attribution coverage ----------------
     # An empty signature never matches (attribution requires a non-empty signature), so such an
-    # approach is credited only through the audited complete-list fallback. Nested signatures with
+    # approach is never credited. Nested signatures with
     # different core sets under-credit: a file matching both gets only the intersection.
     for it in items:
         aps = [a for a in it.get("approaches") or [] if a.get("passes") is not False]
@@ -710,7 +708,7 @@ def main():
     print("worked examples: %d on %d techniques" % (we_count, we_techs))
 
     # ---------------- R20: cores ----------------
-    # A core (cores/<id>.json) is a small subset for a trial, audited by its author with learnctl core apply.
+    # A core (cores/<id>.json) is a small subset for a trial; its model review marks its rows reviewed at install.
     # Whether each core item's target technique has curated examples is checked by learnctl, which computes targets.
     core_dir = os.path.join(HERE, "cores")
     tmpl_ids = {t.get("id") for t in templates}
@@ -747,9 +745,9 @@ def main():
             if t not in tmpl_ids:
                 err("R20", "cores/%s: unknown template %s" % (fn, t))
 
-    # A core's model review (cores/reviews/<id>.json) stands in for a person's audit when no person can audit the
-    # core (learnctl core apply --model-review). learnctl also checks that it covers exactly the current packet;
-    # here: its shape, and whether the core file is still the one reviewed.
+    # A core's model review (cores/reviews/<id>.json) pins the core file and the digest of its content rows.
+    # learnctl checks the rows digest at catalog install (review coverage); here: its shape, and whether the
+    # core file is still the one reviewed.
     rev_dir = os.path.join(core_dir, "reviews")
     for fn in sorted(os.listdir(rev_dir)) if os.path.isdir(rev_dir) else []:
         if not fn.endswith(".json"):
@@ -768,26 +766,24 @@ def main():
             err("R20", "cores/reviews/%s: there is no core %s" % (fn, cid))
         if rv.get("kind") != "model_review":
             err("R20", "cores/reviews/%s: kind must be model_review" % fn)
-        if rv.get("human_audit") is not False:
-            err("R20", "cores/reviews/%s: human_audit must be false (a model review is no person's audit)" % fn)
         revs = rv.get("reviewers")
         if not isinstance(revs, list) or not revs or any(not isinstance(x, dict) or not x.get("role") or not x.get("model") for x in revs):
             err("R20", "cores/reviews/%s: reviewers must list each reviewer's role and model" % fn)
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(rv.get("reviewed_on") or "")):
             err("R20", "cores/reviews/%s: reviewed_on must be a date (YYYY-MM-DD)" % fn)
-        for k in ("core_sha256", "packet_sha256"):
+        for k in ("core_sha256", "rows_sha256"):
             if not re.match(r"^[0-9a-f]{64}$", str(rv.get(k) or "")):
                 err("R20", "cores/reviews/%s: %s must be a sha256" % (fn, k))
         if os.path.isfile(core_path):
             with open(core_path, "rb") as f:
                 if hashlib.sha256(f.read()).hexdigest() != rv.get("core_sha256"):
-                    warn("R20", "cores/reviews/%s: the core file changed since the review; learnctl core apply --model-review refuses it" % fn)
+                    warn("R20", "cores/reviews/%s: the core file changed since the review; the core is not covered until it is reviewed again" % fn)
 
     # ---------------- coordinator limits (WARN), over LIVE edges only ----------------
-    live = [e for e in good_edges if not (e.get("source") == "llm_proposed" and not e.get("audited"))]
+    live = [e for e in good_edges if e.get("source") != "llm_proposed"]
     hard_req = [e for e in live if e["type"] == "requires" and e.get("strength") == "hard"]
     enc = [e for e in live if e["type"] == "encompasses"]
-    print("live decision edges: %d hard requires, %d encompasses (inert until audited: %d edges)" % (len(hard_req), len(enc), len(good_edges) - len(live)))
+    print("live decision edges: %d hard requires, %d encompasses (model-proposed, inert until a review covers them: %d edges)" % (len(hard_req), len(enc), len(good_edges) - len(live)))
     if len(hard_req) > MAX_HARD_REQUIRES:
         warn("LIMIT", "%d hard requires edges (max %d)" % (len(hard_req), MAX_HARD_REQUIRES))
     if len(enc) > MAX_ENCOMPASSES:
@@ -816,10 +812,10 @@ def report(nodes, edges, items, core_items, req_chain, skill_items, templates=()
         dec = sum(1 for e in edges if e["type"] in DECISION_EDGE_TYPES)
         print("decision edges (requires+encompasses): %d (requires hard=%d soft=%d, encompasses=%d); content edges: %d"
               % (dec, hard, soft, et.get("encompasses", 0), len(edges) - dec))
-        src = Counter((e.get("source"), e.get("audited")) for e in edges)
-        print("edges by source/audited: " + ", ".join("%s/%s=%d" % (s, str(a).lower(), c) for (s, a), c in sorted(src.items(), key=str)))
-        inert = sum(1 for e in edges if e.get("source") == "llm_proposed" and e.get("audited") is False)
-        print("inert edges (llm_proposed, unaudited): %d" % inert)
+        src = Counter(e.get("source") for e in edges)
+        print("edges by source: " + ", ".join("%s=%d" % (s, c) for s, c in sorted(src.items(), key=str)))
+        inert = sum(1 for e in edges if e.get("source") == "llm_proposed")
+        print("inert edges (llm_proposed, no review covers them): %d" % inert)
         if req_chain:
             print("longest requires chain (%d nodes): %s" % (len(req_chain), " -> ".join(req_chain)))
     if items:

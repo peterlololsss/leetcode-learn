@@ -22,72 +22,56 @@ export const COMMANDS = {
     flags: { site: 's', lang: 's', premium: 'b', 'no-premium': 'b', upstream: 's' },
     usage: 'learnctl init [--home DIR] [--site global|cn] [--lang python3] [--premium|--no-premium] [--upstream ENTRY_JS]',
     help: `Create $LEARN_HOME (default ~/.leetcode-learn, or $LEARN_HOME) with workspace/ run/ backups/ logs/ map/,
-create or migrate state.db, install the catalog, and write config.json (site, lang, premium, the upstream
-entry and its pinned tree hash). Without --upstream, looks for <plugin>/upstream/*/build/index.js.
+create state.db or bring the one of an earlier version to this one, install the catalog, and write config.json
+(site, lang, premium, the upstream entry and its pinned tree hash). Without --upstream, looks for <plugin>/upstream/*/build/index.js.
 Never modifies your Claude Code configuration: it lists (names only) other LeetCode MCP servers it finds in
-~/.claude.json, which learner sessions deny. Prints a suggested scheduler entry instead of installing one.`,
+~/.claude.json, which learner sessions deny. Prints a suggested scheduler entry instead of installing one;
+the entry runs tick.mjs in the learner home, which follows updates of the plugin.`,
   },
   'auth set': {
     flags: { site: 's' },
     usage: 'learnctl auth set [--home DIR] [--site global|cn]',
-    help: 'Store or rotate the LEETCODE_SESSION cookie in the OS keychain. The platform tool prompts for it with hidden input. A tutor waiting for credentials in the specified learner home will verify the update.',
+    help: 'Save or replace the LEETCODE_SESSION cookie in this computer\'s credential store. It asks for the value and does not show it. A tutor waiting for credentials in the specified learner home will verify the update.',
   },
   'auth refresh': {
     flags: { request: 's', status: 'b', later: 'b', browser: 's' },
     usage: 'learnctl auth refresh --request ID [--home DIR] [--status|--later|--browser chrome|manual]',
-    help: 'Open the OS credential prompt for a pending tutor recovery request. Use --status to see its state or --later to postpone it. Use --browser chrome to recover through an authorized Chrome connection on macOS or open the leetcode.com sign-in window. Use --browser manual to show the sign-in link.',
+    help: 'Ask for a new LEETCODE_SESSION cookie for a pending tutor recovery request, without showing it, check it with LeetCode and save it. Use --status to see the state of the request or --later to postpone it. Use --browser chrome to sign in through Chrome instead (Chrome asks first; remote debugging must be on). Use --browser manual to show the sign-in link.',
   },
   'auth check': {
     flags: {},
     usage: 'learnctl auth check',
-    help: 'Start the pinned upstream with the keychain cookie and ask it whether you are signed in. Prints only "signed in" or "not signed in". Exit 0 when signed in, 1 otherwise.',
+    help: 'Start the pinned upstream with the saved cookie and ask it whether you are signed in. Prints only "signed in" or "not signed in". Exit 0 when signed in, 1 otherwise.',
   },
   'catalog build': {
     flags: {},
     usage: 'learnctl catalog build',
-    help: 'Validate the catalog (python3 -I catalog/validate_catalog.py), install it with the audit overlay, rebuild the projections and record catalog_version_changed.',
-  },
-  'catalog audit': {
-    flags: { auditor: 's', items: 's', 'all-items': 'b', complete: 'b', edges: 's', templates: 's', catalog: 'b' },
-    usage: 'learnctl catalog audit --auditor NAME [--items a,b | --all-items] [--complete] [--edges all|type:from:to,...] [--templates all|id,...] [--catalog]',
-    help: `Record a human attestation in $LEARN_HOME/catalog-audit.json and reinstall the catalog.
-  --items a,b / --all-items   mark these items' approach mappings as audited
-  --complete                  also mark the listed items' approach lists as complete
-  --edges all|type:from:to,…  mark these edges as audited (model-proposed edges stay inert until audited)
-  --templates all|id,…        mark these check templates as audited
-  --catalog                   set the catalog-level audit flag (learnctl study refuses an unaudited catalog)
-This asserts that a person reviewed those rows. Do not run it for rows nobody reviewed.`,
+    help: 'Validate the catalog (python3 -I catalog/validate_catalog.py), install it (the rows of every core whose model review covers them are marked reviewed), rebuild the projections and record catalog_version_changed.',
   },
   'catalog status': {
     flags: {},
     usage: 'learnctl catalog status',
-    help: 'Print the installed catalog version, the audit flag, and counts of audited items, edges and templates.',
+    help: 'Print the installed catalog version, the cores its model reviews cover, and counts of reviewed items and templates and of live edges.',
   },
   'core list': {
     flags: {},
     usage: 'learnctl core list',
-    help: 'List the shipped cores (catalog/cores/*.json): small catalog subsets for a trial. Marks the one applied to this learner home.',
+    help: 'List the shipped cores (catalog/cores/*.json): small catalog subsets for a trial, and whether each one\'s model review covers its current rows. Marks the one this learner home uses.',
   },
   'core show': {
     flags: { id: 's', out: 's' },
     usage: 'learnctl core show --id CORE [--out FILE]',
-    help: `Validate a core against the shipped catalog and write its audit packet as Markdown (default ./core-<id>-audit.md):
+    help: `Validate a core against the shipped catalog and write its review packet as Markdown (default ./core-<id>-review.md):
 every item's approaches and rung-1 hint, every technique's content and curated worked examples, and every check template.
-The packet is for the core's author, not for the learner who will study with it. It ends with the core's model review,
-if one is shipped, and whether that review covers exactly this packet. Exit 1 if the core has errors.`,
+The packet is for reviewers and maintainers, not for the learner who will study with it. It ends with the core's model
+review, if one is shipped, and whether that review covers the current rows. Exit 1 if the core has errors.`,
   },
-  'core apply': {
-    flags: { id: 's', auditor: 's', complete: 'b', 'model-review': 'b' },
-    usage: 'learnctl core apply --id CORE (--auditor NAME [--complete] | --model-review)',
-    help: `Record the audit of a core. Replaces the audit overlay's item and template marks with exactly the core's (the
-previous overlay is backed up; edge marks are kept), sets the catalog flag, reinstalls the catalog, and records the
-settings goal_skills, rung1_hints and core.
-  --auditor NAME   NAME, a person, reviewed every row of the core's audit packet
-  --complete       NAME also checked that every accepted solution of each core item uses one of its listed approaches
-  --model-review   no person audited the core: apply its shipped model review (catalog/cores/reviews/CORE.json)
-                   instead. Refused unless the review covers exactly the current core file and packet. The record,
-                   the doctor, study and the report all say that no person audited it.
-Do not run it with --auditor for a core nobody reviewed.`,
+  'core use': {
+    flags: { id: 's' },
+    usage: 'learnctl core use --id CORE',
+    help: `Choose the core this learner home studies: records the settings goal_skills, rung1_hints and core. learnctl study
+and learn mode refuse to start (except in Tier 0 simulation) unless the core's model review covers its current rows.
+Learn mode chooses the built-in core by itself on first start.`,
   },
   report: {
     flags: { since: 's', json: 's', sample: 's', 'sample-out': 's', 'include-simulation': 'b' },
@@ -107,7 +91,7 @@ judge's calls and cost, attribution UNKNOWN rate, checks, guard refusals and aba
 write run/<launch>/mcp.json (only the tutor) and run/<launch>/settings.json, then run
   claude --plugin-dir <copy> --strict-mcp-config --mcp-config <mcp.json> --tools "Read,Glob,Grep,Skill" --settings <settings.json>
 in $LEARN_HOME/workspace. After it exits, closes the launch and finalizes the session.
-  --simulation   Tier 0: allow an unaudited catalog, use the mock upstream; evidence is never study data
+  --simulation   Tier 0: allow a core its review does not cover, use the mock upstream; evidence is never study data
   --model M      pass --model M to claude
   --dry-run      do everything except starting claude; print the command line as JSON (the launch stays open until it expires)`,
   },

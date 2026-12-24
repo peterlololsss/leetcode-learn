@@ -22,7 +22,9 @@ function tmp() {
   return mkdtempSync(path.join(os.tmpdir(), 'll-python-'));
 }
 
-test('LEARNCTL_PYTHON wins over anything on PATH', () => {
+const windows = process.platform === 'win32' && 'needs POSIX scripts and names';
+
+test('LEARNCTL_PYTHON wins over anything on PATH', { skip: windows }, () => {
   const d = tmp();
   try {
     fakeBin(d, 'python3.14');
@@ -31,7 +33,7 @@ test('LEARNCTL_PYTHON wins over anything on PATH', () => {
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('the newest versioned interpreter wins, from PATH or the extra directories; else python3', () => {
+test('the newest versioned interpreter wins, from PATH or the extra directories; else python3', { skip: windows }, () => {
   const a = tmp();
   const b = tmp();
   try {
@@ -62,12 +64,28 @@ test('the newest versioned interpreter wins, from PATH or the extra directories;
   }
 });
 
+test('on Windows: python.exe on PATH, else the launcher, never the Store folder', () => {
+  const d = tmp();
+  try {
+    const dir = (name) => { const p = path.join(d, name); mkdirSync(p); return p; };
+    const [store, launcher, py] = ['WindowsApps', 'launcher', 'py'].map(dir);
+    const find = (...dirs) => findPython({ PATH: dirs.join(path.delimiter) }, { extraDirs: [], platform: 'win32' });
+    fakeBin(store, 'python.exe');
+    assert.equal(find(store), 'python3');
+    const viaLauncher = fakeBin(launcher, 'py.exe');
+    assert.equal(find(store, launcher), viaLauncher);
+    const python = fakeBin(py, 'python.exe');
+    assert.equal(find(store, launcher, py), python);
+    assert.equal(findPython({ LEARNCTL_PYTHON: 'own.exe', PATH: py }, { platform: 'win32' }), 'own.exe');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
 test('resolvePython is computed once per process', () => {
   assert.equal(resolvePython(), resolvePython());
   assert.equal(resolvePython(), findPython(process.env));
 });
 
-test('extractFeatures runs under LEARNCTL_PYTHON (keeping -I) when it is set', () => {
+test('extractFeatures runs under LEARNCTL_PYTHON (keeping -I) when it is set', { skip: windows }, () => {
   const d = tmp();
   try {
     // A stand-in interpreter that records its arguments and answers like the extractor.

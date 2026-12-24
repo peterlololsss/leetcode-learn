@@ -4,47 +4,6 @@ import { classifyIntents, INTENTS } from '../../dist/lib/intents.js';
 
 // [prompt, the intents expected true ('' = none)]
 const CASES = [
-  // hint
-  ['hint', 'hint'],
-  ['Hint please', 'hint'],
-  ['hint?', 'hint'],
-  ['can I get a hint?', 'hint'],
-  ['Could you give me a hint', 'hint'],
-  ['give me a small hint', 'hint'],
-  ['I need another hint', 'hint'],
-  ['I could use a nudge', 'hint'],
-  ['any hints?', 'hint'],
-  ['/hint', 'hint'],
-  ['提示', 'hint'],
-  ['给个提示', 'hint'],
-  ['能给我一点提示吗', 'hint'],
-  ['提示一下吧', 'hint'],
-  ["I don't know, can I get a hint?", 'hint'],
-  ['The last hint did not help, give me another hint', 'hint'],
-  // reveal
-  ['show me the solution', 'reveal'],
-  ['Show the answer', 'reveal'],
-  ['I give up', 'reveal'],
-  ['ok I give up on this', 'reveal'],
-  ['just tell me', 'reveal'],
-  ['just tell me the answer please', 'reveal'],
-  ['看答案', 'reveal'],
-  ['我想看一下题解', 'reveal'],
-  ['我放弃', 'reveal'],
-  ['/reveal', 'reveal'],
-  ['I want to see the solution', 'reveal'],
-  // abandon / park
-  ['park this', 'abandon'],
-  ["let's park it", 'abandon'],
-  ['I want to stop', 'abandon'],
-  ["let's stop this problem", 'abandon'],
-  ['can we stop here?', 'abandon'],
-  ['skip this problem', 'abandon'],
-  ["I'm done for today", 'abandon'],
-  ['先放一放', 'abandon'],
-  ['跳过这题', 'abandon'],
-  ['今天不做了', 'abandon'],
-  ['换一道题', 'abandon'],
   // defer
   ['skip the reviews', 'defer'],
   ['new problem first', 'defer'],
@@ -60,9 +19,14 @@ const CASES = [
   ['做过这题', 'seen_before'],
   ['这题我以前见过', 'seen_before'],
   // combinations
-  ['I give up, show me the solution', 'reveal'],
-  ['skip the reviews and give me a hint', 'hint,defer'],
-  ["I've seen this before, park this", 'abandon,seen_before'],
+  ['skip the reviews and give me a hint', 'defer'],
+  ["I've seen this before, park this", 'seen_before'],
+  // the tutor, not this list, reads a request for a hint, the solution or a stop
+  ['hint please', ''],
+  ['show me the solution', ''],
+  ['I give up', ''],
+  ['我放弃', ''],
+  ['park this', ''],
   // traps: negation
   ["don't give me a hint", ''],
   ['please do not give me hints, I want to try', ''],
@@ -115,7 +79,7 @@ for (const [prompt, want] of CASES) {
 }
 
 test('null and non-string input', () => {
-  const none = { hint: false, reveal: false, abandon: false, defer: false, seen_before: false };
+  const none = { defer: false, seen_before: false };
   assert.deepEqual(classifyIntents(null), none);
   assert.deepEqual(classifyIntents(undefined), none);
 });

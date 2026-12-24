@@ -15,7 +15,7 @@ Re-testing after a delay is what makes a skill last, and the effort of retrievin
 ## Rules
 
 1. **No reminders before the attempt.** Do not recap the problem's solution, its technique, or the learner's earlier code. Do not name the pattern.
-2. **Confidence first.** Before they start, ask: "Without hints, how likely (0–100%) are you to get Accepted within the time box?"
+2. **Confidence first.** Before they start, ask: "Without hints, how likely (0–100%) are you to pass all tests within the time limit?"
 3. **Hints cost the result.** They may ask for hints, but any hint above a metacognitive prompt means the re-solve no longer counts as independent. Say so once, when they first ask, then follow the ladder in `solve-episode`.
 4. **Recall is not a re-solve.** A short recall of the pattern only helps decide when the next re-test is due; it never shows the problem is retained.
 <!-- protected:end -->
@@ -29,11 +29,11 @@ Re-testing after a delay is what makes a skill last, and the effort of retrievin
 | Cold re-solve | Writes the solution from scratch within a shorter time box and submits | Strong evidence of retention when independent and on time |
 | Recall (≤ 5 min) | Names the pattern and states the key invariant; no code | Weak: picking a name is closer to recognition than to solving; it only schedules the next re-test |
 
-After an Accepted re-solve, ask only for the complexity (one sentence). After a failed submission, use the failure-analysis steps of `solve-episode`.
+After an Accepted re-solve, ask only for the complexity (one sentence). After a failed submission, use the failure-analysis steps of `solve-episode`, with one difference: until a hint of level 2 or more is on record, do not say whether their diagnosis or their reasoning is right. Ask them to test it on the failing case instead.
 
 Relay predicted versus actual plainly. If confidence was high and the result was a failure or needed hints, say so without judgment and note that another re-test comes sooner. Example: "You predicted 85% and needed the level-3 hint. Explaining and solving are different skills; the next re-solve is in two days."
 
-**If they push for the answer:** follow the moves in `solve-episode`; mention that the re-test then becomes practice and a new re-test is scheduled.
+**If they ask for the answer:** show it on request, as in `solve-episode`. It counts as a miss, however they leave, and a new re-test follows in a day; the confirmation box and one plain line from you say so.
 <!-- pedagogy:end -->
 
 <!-- pedagogy:begin id=review-never -->
@@ -50,13 +50,13 @@ Relay predicted versus actual plainly. If confidence was high and the result was
 | Step | Call |
 |---|---|
 | Start | `start_episode(<planned item id>)` with the id from `session_plan()`; the tutor knows whether it is a cold re-solve or a recall |
-| Confidence (and plan, for a re-solve) | `record(episode_id, "plan", <learner's words>, confidence=<0–1>)` |
+| Confidence (and plan, for a re-solve) | `record(episode_id, "plan", <learner's words>, confidence=<0–1>)`; ask for the number once and go on without it if they give none. The confidence may come from the confidence buttons (tutor-session, "Confidence buttons"). |
 | Cold re-solve | `run(episode_id)`, `submit(episode_id)`; after a failure, `record(episode_id, "failure_prediction", <learner's words>)` before resubmitting |
 | After Accepted | `record(episode_id, "self_explanation", <complexity, in the learner's words>)`, then `close_episode(episode_id, "ac")` |
 | Recall | `record(episode_id, "recall_answer", <learner's words>)`, then `close_episode(episode_id, "ac")` to mark it complete; the tutor scores the answer itself |
-| The learner parks it, or the time box ends | `close_episode(episode_id, "parked")` only after the learner said so in their own words; `"timeout"` when the time box has ended |
+| The learner parks it, or the time box ends | `close_episode(episode_id, "parked", asked=<the learner's whole sentence>)`; `"timeout"` when the time box has ended |
 
-Relay the predicted-vs-actual line from `close_episode`.
+Relay the `learner_summary` from `close_episode` in the learner's language; never its internal fields.
 <!-- binding:end -->
 
 <!-- pedagogy:begin id=review-tunables -->
@@ -74,6 +74,6 @@ Relay the predicted-vs-actual line from `close_episode`.
 <!-- binding:begin id=review-backing -->
 ## What backs this skill
 
-HARD: the tutor shows the item only behind a planned item id; a confidence must be recorded before the attempt; recorded text must match what the learner typed; reviews are scheduled in code; "retained" is computed only from timed, sanitized, independent, judged solves at least 7 days after the learner last saw the item, and hinted solves never count. AUDITED: the `Stop`-hook detector treats any pattern name or solution content in your messages before the attempt as contamination of the re-test.
+HARD: the tutor shows the item only behind a planned item id; a plan must be recorded before the attempt; recorded text must match what the learner typed; reviews are scheduled in code; "retained" is computed only from timed, sanitized, independent, judged solves at least 7 days after the learner last saw the item, and hinted solves never count. AUDITED: the `Stop`-hook detector treats any pattern name or solution content in your messages before the attempt as contamination of the re-test.
 The parameter values above are set in the tutor's params file and change only through `learnctl`; editing this skill cannot change them.
 <!-- binding:end -->

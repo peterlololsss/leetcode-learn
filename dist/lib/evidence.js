@@ -3,8 +3,9 @@
 // stores it, and recomputes it on replay) always agree. Attribution is recomputed from the stored
 // feature vector against the current catalog, so a catalog change re-attributes old submissions.
 import { attribute } from './attribution.js';
-import { approachesFor, transformsFor, transformTargetsFrom, itemRow } from './catalog.js';
+import { approachesFor, transformsFor, transformTargetsFrom } from './catalog.js';
 import { episodeEvents } from './events.js';
+import { decides } from './leak.js';
 import { DAY_MS } from './util.js';
 
 const NO_EVIDENCE_REASONS = new Set(['parked', 'seen_before', 'no_first_step']);
@@ -14,13 +15,8 @@ export function reattribute(db, payload) {
   if (!payload || !payload.ok || !payload.features) {
     return { approach_id: 'UNKNOWN', matched: [], credited_nodes: [], credited_skill: null, rule: 'unknown' };
   }
-  const item = itemRow(db, payload.slug);
   const approaches = approachesFor(db, payload.slug, { simulation: Boolean(payload.simulation) });
-  return attribute({
-    features: payload.features,
-    approaches,
-    item: { audited: Boolean(item && item.audited), approaches_complete: Boolean(item && item.approaches_complete) },
-  });
+  return attribute({ features: payload.features, approaches });
 }
 
 /**
@@ -34,6 +30,70 @@ export function unauditedBefore(db, ep, beforeEventId) {
   return Boolean(db.prepare(`SELECT 1 FROM events WHERE type = 'foreign_context' AND session_id = ? AND event_id < ?
                                AND json_extract(payload, '$.kind') = 'unauditable' LIMIT 1`).get(ep.session_id, beforeEventId));
 }
+
+/**
+ * The reason a close is stored with: what happened outranks how the learner left. Once the solution was shown the
+ * episode is `revealed`, however it ends; after Accepted it is a solve, whether the learner stops, goes idle or leaves.
+ */
+export function closeReason(db, episodeId, reason) {
+  const evs = episodeEvents(db, episodeId);
+  if (evs.some((e) => e.type === 'reveal')) return 'revealed';
+  if (['parked', 'abandoned'].includes(reason) && evs.some((e) => e.type === 'submission' && e.payload.verdict === 'AC')) return 'ac';
+  return reason;
+}
+
+/**
+ * The help a new attempt on this problem starts with, or null. A resumed problem is the same attempt, continued: when
+ * the latest closed attempt was set aside after a plan, its help counts in the new one; when it was set aside before a
+ * plan, what it had carried itself is passed on unchanged, however often that repeats. A redo after a closed result
+ * starts clean. Stored in episode_started; read back by computeClose, the projector and the leak audit.
+ * @returns {{provenance: string, assisted_reason: string|null, hint_level: number|null, episode_id: string}|null}
+ */
+export function carriedHelp(db, slug) {
+  const ep = db.prepare('SELECT * FROM episodes WHERE slug = ? AND closed_ms IS NOT NULL ORDER BY started_ms DESC, phase_event_id DESC LIMIT 1').get(slug);
+  if (!ep || ep.outcome !== 'parked') return null;
+  const evs = episodeEvents(db, ep.episode_id);
+  const inherited = evs.find((e) => e.type === 'episode_started')?.payload.carried ?? null;
+  if (!evs.some((e) => e.type === 'commitment')) return inherited;
+  // The highest hint or leak level, not hint_level: that one is empty when another reason outranks the hints
+  // (a missing leak audit, a leak, the solution).
+  const level = Math.min(4, Math.max(ep.e0 || 0, ep.max_hint_rung || 0, ep.k_leak || 0));
+  const revealed = ep.revealed_ms !== null || inherited?.assisted_reason === 'reveal';
+  const contaminated = ep.provenance === 'contaminated';
+  if (!contaminated && !revealed && ep.assisted_reason !== 'contrast' && level === 0) return null;
+  return { provenance: contaminated ? ep.provenance : revealed ? 'assisted' : ep.provenance, assisted_reason: contaminated ? null : revealed ? 'reveal' : ep.assisted_reason,
+    hint_level: level || null, episode_id: ep.episode_id };
+}
+
+/**
+ * What became of each leak finding of one episode, from its events:
+ *   answered  a word rule only raises a question (`needs_judge`): its finding is dropped once a successful judge call has
+ *             read every block it rests on, whichever came first, and the judge's own finding counts instead. With the
+ *             judge off or failed the finding stands. Blocks are matched by a hash of their text.
+ *   ignored   in practice, anything less than `full` from the judge or a word rule: ordinary tutoring is rated partial
+ *             too often. It stays in the log for the report. In re-tests and probes it counts.
+ *   stands    everything else: also the rules that decide by themselves (leak.js) and content from other sources.
+ * Earlier versions also had the judge read the whole conversation after Accepted, and marked that call and its finding
+ * with `conversation`. Its `full` was wrong too often (DESIGN §3.4.1), so such a call can clear a record but not spoil it:
+ * its finding is left out here, and when it said `full` it answers nothing. When it said less, it still answers a word
+ * rule's `full`, as it did when it was made.
+ * @returns {{event: object, fate: 'stands'|'answered'|'ignored'}[]}
+ */
+export function leakFates(evs) {
+  const practice = evs.find((e) => e.type === 'episode_started')?.payload.mode === 'acquisition';
+  const reads = evs.filter((e) => e.type === 'model_call' && e.payload.purpose === 'leak_judge' && e.payload.ok && e.payload.refs
+    && !(e.payload.conversation && e.payload.severity === 'full')).map((e) => ({ refs: new Set(e.payload.refs), whole: e.payload.conversation }));
+  const answered = (p) => p.needs_judge && p.refs?.length && reads.some((r) => (p.severity === 'full' || !r.whole) && p.refs.every((x) => r.refs.has(x)));
+  const ignored = (p) => practice && p.severity !== 'full' && p.source !== 'foreign' && !decides(p);
+  return evs.filter((e) => e.type === 'leak_detected' && !e.payload.conversation).map((event) => ({ event, fate: answered(event.payload) ? 'answered' : ignored(event.payload) ? 'ignored' : 'stands' }));
+}
+
+/** The leak findings that count. */
+export const standingLeaks = (evs) => leakFates(evs).filter((x) => x.fate === 'stands').map((x) => x.event);
+
+/** The standing leaks that spoil the attempt: a full one, a named technique in a transfer probe, a named problem from elsewhere in a re-test. */
+export const spoilingLeaks = (ep, evs) => standingLeaks(evs).filter(({ payload: p }) => p.pre_ac && (p.severity === 'full'
+  || (ep.mode === 'transfer' && p.severity === 'label') || (ep.mode === 'retrieval' && p.source === 'foreign' && p.kind === 'item_name')));
 
 /** Was the faster approach of a transform ever shown on this item (contrast, reveal, L2+ hint)? */
 export function approachShownOnItem(db, slug, approachIds, beforeEventId) {
@@ -86,22 +146,19 @@ export function computeClose(db, ep, close, closeEventId, closeTs, ctx) {
 
   // Help and leaks.
   const hints = evs.filter((e) => e.type === 'hint_given');
-  const kGranted = Math.max(ep.e0 || 0, 0, ...hints.map((h) => h.payload.rung ?? 0));
-  const leaks = evs.filter((e) => e.type === 'leak_detected' && e.payload.pre_ac);
-  const fullLeak = leaks.some((l) => l.payload.severity === 'full');
+  const carried = started.carried || null; // help from the set-aside attempt this one continues
+  const kGranted = Math.max(ep.e0 || 0, carried?.hint_level || 0, ...hints.map((h) => h.payload.rung ?? 0));
+  const leaks = standingLeaks(evs).filter((e) => e.payload.pre_ac);
   const kLeak = Math.max(0, ...leaks.filter((l) => l.payload.severity !== 'full').map((l) => l.payload.k_equiv ?? 0));
-  const labelInTransfer = ep.mode === 'transfer' && (ep.labels_shown === 1 || leaks.some((l) => l.payload.severity === 'label'));
-  // Content from another source that names the current problem (transcript source audit) spoils a test of memory:
-  // a re-test (retrieval) as well as a transfer probe (where it is a label).
-  const foreignNameCold = ep.mode === 'retrieval' && leaks.some((l) => l.payload.source === 'foreign' && l.payload.kind === 'item_name');
+  const spoiled = spoilingLeaks(ep, evs).length > 0 || (ep.mode === 'transfer' && ep.labels_shown === 1);
   const unaudited = unauditedBefore(db, ep, closeEventId);
-  const reveal = evs.find((e) => e.type === 'reveal') || null;
+  const reveal = evs.some((e) => e.type === 'reveal') || carried?.assisted_reason === 'reveal';
   const selfExpl = evs.some((e) => e.type === 'explanation' && e.payload.kind === 'self_explanation' && e.payload.verbatim);
 
   // Attribution of the first AC, and transforms.
   const ac = attrOf(firstAC);
   const transforms = ep.slug ? transformsFor(db, ep.slug) : [];
-  let contrastAssisted = false;
+  let contrastAssisted = carried?.assisted_reason === 'contrast';
   if (ep.goal === 'optimize' && started.transform_kc) {
     const t = transforms.find((x) => x.kc_id === started.transform_kc);
     if (t && approachShownOnItem(db, ep.slug, transformTargetsFrom(db, ep.slug, t.from_approach), closeEventId)) contrastAssisted = true;
@@ -114,7 +171,7 @@ export function computeClose(db, ep, close, closeEventId, closeTs, ctx) {
   let hint_level = null;
   const kEff = Math.max(kGranted, kLeak);
   const containment = firstAC ? (firstAC.payload.provenance_snapshot?.containment ?? 0) : 0;
-  if (fullLeak || labelInTransfer || foreignNameCold) provenance = 'contaminated';
+  if (spoiled || carried?.provenance === 'contaminated') provenance = 'contaminated';
   else if (firstAC && containment >= P.agent_code_containment) { provenance = 'assisted'; assisted_reason = 'agent_code'; }
   else if (unaudited) { provenance = 'assisted'; assisted_reason = 'unaudited_context'; }
   else if (reveal) { provenance = 'assisted'; assisted_reason = 'reveal'; }

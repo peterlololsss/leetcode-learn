@@ -12,7 +12,6 @@ import { buildPlan, sessionEmbargo } from '../../dist/lib/planner.js';
 import { trialReport, renderReport } from '../../dist/lib/learnctl/report.js';
 import { learnCommand, HOOKS } from '../../dist/lib/hooks.js';
 import { makeCtx } from '../../dist/lib/session.js';
-import { openDb, migrate, SCHEMA_VERSION } from '../../dist/lib/db.js';
 import { PLUGIN_ROOT } from '../../dist/lib/paths.js';
 import { derivedChecksum, rebuild } from '../../dist/lib/projector.js';
 
@@ -257,37 +256,3 @@ test('learn start embeds the marker, announces what other extensions already inj
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('migration v2 → v3 widens episodes.assisted_reason and adds the audit tables and event type in place', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'll-fmig-'));
-  try {
-    const file = path.join(dir, 'state.db');
-    let db = openDb(file);
-    migrate(db);
-    // make it a v2 file: the old CHECK, no foreign_scan, no foreign_context type
-    const sql = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'episodes'").get().sql;
-    db.exec('PRAGMA legacy_alter_table = ON');
-    db.exec(sql.replace(/CREATE TABLE episodes/, 'CREATE TABLE episodes_old').replace(",'unaudited_context')", ')'));
-    db.exec('DROP TABLE episodes');
-    db.exec('ALTER TABLE episodes_old RENAME TO episodes');
-    db.exec('PRAGMA legacy_alter_table = OFF');
-    db.exec("CREATE INDEX ix_episodes_open ON episodes(phase) WHERE phase NOT IN ('CLOSED','ABANDONED')");
-    db.exec("DROP TABLE foreign_scan; DELETE FROM event_types WHERE type = 'foreign_context'; PRAGMA user_version = 2");
-    db.exec(`INSERT INTO episodes (episode_id, session_id, slug, mode, format, sanitized, labels_shown, unseen_at_start, phase, started_ms, time_box_s)
-             VALUES ('e1', 's', 'two-sum', 'acquisition', 'solve', 1, 0, 1, 'PRESENTED', 1, 60)`);
-    assert.throws(() => db.exec("UPDATE episodes SET assisted_reason = 'unaudited_context'"), /CHECK/);
-    db.close();
-    db = openDb(file);
-    migrate(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 3);
-    db.exec("UPDATE episodes SET assisted_reason = 'unaudited_context'");
-    assert.throws(() => db.exec("UPDATE episodes SET assisted_reason = 'other'"), /CHECK/);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM v_open_episode').get().n, 1, 'views still resolve');
-    assert.ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'ix_episodes_open'").get(), 'indexes kept');
-    assert.ok(db.prepare("SELECT 1 FROM event_types WHERE type = 'foreign_context'").get());
-    assert.match(db.prepare("SELECT allowed_sources FROM event_types WHERE type = 'leak_detected'").get().allowed_sources, /hook:UserPromptSubmit/);
-    assert.ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'foreign_scan'").get());
-    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-    db.close();
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});

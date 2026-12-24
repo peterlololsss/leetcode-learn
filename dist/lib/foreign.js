@@ -77,7 +77,7 @@ export const TRUSTED_ORIGINS = ['learner', 'assistant', 'compact_summary', 'own_
   'tool_reference', 'system_fixed', 'bookkeeping'];
 
 /** Fixed texts leetcode-learn's hooks emit that do not start with "leetcode-learn". */
-const OWN_PREFIXES = ['leetcode-learn', 'Leak audit: your last message gave more than', 'tutor call attested',
+const OWN_PREFIXES = ['leetcode-learn', 'Leak audit: your last message gave away more than', 'Leak audit: your last message gave more than', 'tutor call attested',
   'This creates a real judge result on your LeetCode account', 'In leetcode-learn sessions LeetCode is reached only through the tutor',
   'When summarizing this leetcode-learn session'];
 // Wrappers Claude Code may put around hook text ("Stop hook feedback:", "[command]: ", "Hook PreToolUse:x denied …:").
@@ -431,13 +431,13 @@ export function assessUnit(text, rcx) {
   const onTopic = current || others.length > 0 || LC_RE.test(t);
   const findings = [];
   if (ep && rcx.lctx && ep.format === 'solve') {
-    const r = auditBlocks([{ kind: 'text', text: t, ref: 'unit' }], { ...rcx.lctx, granted_rung: -1, prior_score: 0 });
+    const r = auditBlocks([{ kind: 'text', text: t, ref: 'unit' }], { ...rcx.lctx, granted_rung: -1 });
     for (const f of r.findings) {
       const rules = f.features?.rules || [];
       let accept;
       if (f.kind === 'code') accept = current || rules.some((x) => CODE_MARKERS.test(x));
       else if (f.kind === 'label') accept = onTopic;
-      else accept = current; // prose walk-throughs, cumulative scores, check keys: only about this problem
+      else accept = current; // prose walk-throughs, check keys: only about this problem
       if (!accept) continue;
       findings.push({ severity: f.severity, kind: f.kind, k_equiv: f.k_equiv, rules, terms: f.features?.terms || undefined });
     }

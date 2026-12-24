@@ -45,7 +45,7 @@ Concrete files (plugin manifests, hooks, tool schemas, SQLite schema, skills, th
 3. **Architecture (§3):**
    - 1 MCP proxy with 9 tools;
    - 6 learner-facing skills (`check-episode` was added with the knowledge base) plus 1 harness-only skill;
-   - 7 hook handlers, plus 2 optional ones that are off by default;
+   - 8 hook handlers, one of which (the model judge H6b) can be turned off, plus 1 optional one that is off by default (H7);
    - **no write, shell, web or sub-agent tools for the agent in learner sessions** (capability removal);
    - 1 append-only event log in SQLite as the only learner memory;
    - a daemonless harness, `learnctl`.
@@ -115,7 +115,7 @@ Prior art supports this. `SPerekrestova/interactive-leetcode-mcp`, a derivative 
 ### 1.3 Conditions, ranked
 
 1. **Direct LeetCode servers must be off in learner sessions.** This environment already has two (`leetcode`, `LeetCode`), configured at user level for Claude Code and Codex, each with a **literal `LEETCODE_SESSION` cookie in a plaintext config file**. Left on, they bypass every gate. `learnctl study` launches Claude Code with `--strict-mcp-config` and Codex with its own `CODEX_HOME`, so neither loads them. A plain `claude --resume` outside `learnctl` would load them again, so `learnctl init` also offers, with the user's consent, to disable them and move the cookie into the keychain. A fail-closed `PreToolUse` hook denies `*__get_problem_solution|submit_solution|…` from any server as a second layer.
-2. **The cookie moves to the OS keychain.** The tutor reads it at startup and passes it only into the upstream child's environment. It is never in the agent's environment, in plugin files or in logs.
+2. **The cookie moves to the system's credential store.** The tutor reads it before upstream calls and passes it only into the upstream child's environment. It is never in the agent's environment, in plugin files or in logs.
 3. **Practice only.** LeetCode's contest rule (updated Sept 2024) prohibits code-generation tools during contests. `start_episode` refuses items it cannot confirm are in the public problem set (`CONTEST_LOCK`). That check is heuristic (§7), so a protected skill rule also refuses help on a pasted statement that may come from a running contest.
 4. **Learner-initiated, low-rate traffic.** LeetCode's ToS forbids crawling and "any process that operates while you are not logged into the platform". So: a tutor-side rate limit (≤ 1 judge call / 5 s, ≤ 30 submits / hour), metadata fetched lazily one item at a time, an item bank curated offline, and no background LeetCode calls from the scheduler.
 5. **Pinned, vendored upstream** with a checksum checked at tutor startup. No `npx`, no `@latest`.
@@ -189,7 +189,7 @@ How the user's five required elements map onto the protocol:
 
 | Element | Where it lives |
 |---|---|
-| Diagnosis | `diagnostic` mode: a 3-minute first-step probe plus an unhelped attempt, at cold start and just before a new skill. Within an episode: the committed plan, and the `tried` text of every hint request |
+| Diagnosis | `diagnostic` mode: a 3-minute first-step probe plus an unhelped attempt, at cold start and just before a new skill. Within an episode: the committed plan, and the sentence quoted with every hint request |
 | Teaching and understanding | an entry scaffold chosen by diagnosed level (rule R-PSI); the hint ladder; failure analysis with prediction before reveal; consolidation with self-explanation and contrast |
 | Memorization and retention | `retrieval` mode on a spaced schedule. A cold re-solve is the evidence; an approach recall only adjusts scheduling |
 | Transfer | `transfer` mode: unseen, unlabelled, interleaved items; cue and contrast questions in consolidation |
@@ -217,13 +217,13 @@ Each invariant names its enforcement class (§4.7 of the brief: HARD, AUDITED or
 
 | ID | Invariant | Class → enforcer | Emits |
 |---|---|---|---|
-| INV-01 | **Commitment before help.** No rung above L0, no reveal and no submit before the learner's plan and confidence are recorded | HARD → tutor guards | `commitment` |
+| INV-01 | **Commitment before help.** No rung above L0, no reveal and no submit before the learner's plan is recorded. The confidence is asked once and never blocks | HARD → tutor guards | `commitment` |
 | INV-02 | **Learner voice.** Learner-attributed text must match a hook-captured `learner_message` | HARD against the model → `UserPromptSubmit` capture + tutor match, with no `Agent` or scheduling tools that could inject prompts. A learner who pastes model text satisfies it; the leak audit already covered that text | `learner_message`, `guard_denied` |
 | INV-03 | **Learner authorship.** The agent never writes in the workspace or the event store | HARD → no write or shell tools (Claude Code allowlist; Codex read-only sandbox). Code the learner copies from chat is caught by copy-from-tutor fingerprints (AUDITED) | `submission{provenance_snapshot}` |
 | INV-04 | **Verbatim submission.** `run`/`submit` send the file bytes; neither accepts code; upstream tools are unreachable | HARD → tool signatures + proxy | `submission{code_hash}` |
-| INV-05 | **Graded, learner-initiated help.** One rung per learner request, with `tried` (a learner quote, not a near-duplicate) and the rung's unlock condition (time since the last rung, or a new failed run/submit on *changed* code). Diagnostics: L0 only | HARD → intent token + tutor guard | `hint_requested`, `hint_given` |
+| INV-05 | **Graded, learner-initiated help.** One hint per learner request, in any wording, with no wait and no limit. The tutor quotes the learner's whole sentence (`asked`); each message buys one hint. Diagnostics: L0 only | HARD for the quote → tutor guard; what the sentence means is the model's reading (SOFT) | `hint_given{asked}` |
 | INV-06 | **Rung conformity.** Before AC, no technique name before L2, no stepwise algorithm before L3, no solution code before L5, and nothing above L0 unasked | AUDITED → `Stop` leak detector raises k_leak; SOFT → skill text and the per-turn rung spec | `leak_detected{severity, k_equiv}` |
-| INV-07 | **Guarded reveal.** L5 only if (≥ 1 failed submit of a compiling, non-starter file ∨ elapsed ≥ τ) ∧ the learner asked in their own words ∧ the learner confirmed. Provenance becomes `assisted` and a re-solve is scheduled | HARD → reveal token + host confirmation | `reveal` |
+| INV-07 | **Guarded reveal.** L5 only if a plan is recorded ∧ the learner asked (quoted as `asked`) ∧ the learner confirmed. If the request is their only plan, the tutor first asks once what they would try. Never in a placement or short check. Provenance becomes `assisted`, however the episode then ends, and a re-solve is scheduled | HARD → quote guard + host confirmation | `reveal{asked}` |
 | INV-08 | **Predict before reveal on failure.** After a non-AC verdict, the failing input and expected output are withheld until the learner records a predicted cause | HARD → `submit` withholds; `record(failure_prediction)` releases | `explanation{failure_prediction}` |
 | INV-09 | **Label hygiene.** In diagnostic, retrieval and transfer episodes, no tags, similar questions, official hints, "Follow-up" notes or technique-bearing titles appear in any channel: tool arguments, results, hook context or file paths | HARD → sanitizer, opaque handles, proxy | `episode_started{sanitized}` |
 | INV-10 | **Consolidation before "solved".** An acquisition AC closes as `solved` only after a self-explanation. The contrast approach is released only after it. Skipping is allowed, and is labelled `solved_unconsolidated` | HARD (presence and order); quality AUDITED, non-evidence | `explanation{kind}` |
@@ -234,26 +234,26 @@ Each invariant names its enforcement class (§4.7 of the brief: HARD, AUDITED or
 | INV-15 | **Availability and ethics.** No premium items the learner can't open, no live-contest items, never agent code submitted as the learner's | HARD → tutor | `guard_denied` |
 | INV-16 | **No overrides in chat; enforcement status.** Parameters change only through `learnctl`. A session missing required hooks is `degraded`, and its evidence is `unattested` | HARD → config + attestation | `settings_changed`, `session_started{enforcement}` |
 | INV-17 | **Judge-grounded correctness.** Claims that code is right or wrong cite a run or submit | SOFT | – |
-| INV-18 | **Time box.** At τ the reveal unlocks and the agent offers to park the problem or reveal it. At 2τ with no activity the episode is abandoned and a retry is scheduled | HARD → tutor clock | `episode_closed{within_box}` |
+| INV-18 | **Time box.** At τ the agent offers to set the problem aside or show the solution (both are available before that too). At 2τ with no activity the episode is abandoned and a retry is scheduled; after a reveal it closes as `revealed`, after Accepted as `ac` | HARD → tutor clock | `episode_closed{within_box}` |
 | INV-19 | **Diagnostic purity.** No teaching about the target in a diagnostic | HARD (L0 ceiling) + SOFT | – |
 | INV-20 | **Protected text.** Protected skill blocks and all block markers are immutable to self-update | HARD → linter + hash registry + H1 | `protocol_drift` |
-| INV-21 | **Inert outside `learnctl` or learn mode** (§3.6.1: an in-session launch bound to the session id is the second way to be valid). Every hook first checks that `LEARN_LAUNCH_ID` names an open, unexpired launch whose plugin root equals `CLAUDE_PLUGIN_ROOT`. The launch is bound to the session on first use and re-bound only on clear, compact or fork. Otherwise the hook exits silently, except that H3a still denies direct upstream tools when the variable is set but the lookup fails. Two loaded copies of the plugin are refused. Without a valid launch, the tutor (which gets the ID in its MCP env) serves only a stub `session_plan` (KNOWLEDGE.md §11) | HARD → hook dispatcher + tutor start-up + `doctor` | – |
+| INV-21 | **Inert outside `learnctl` or learn mode** (§3.6.1: an in-session launch bound to the session id is the second way to be valid). Every hook first checks that `LEARN_LAUNCH_ID` names an open, unexpired launch whose plugin root equals `CLAUDE_PLUGIN_ROOT`. The launch is bound to the session on first use and re-bound only on clear, compact or fork. Otherwise the hook exits silently (after an update, the conversation that had learn mode on is told that it is off, §3.5), except that H3a still denies direct upstream tools when the variable is set but the lookup fails. Two loaded copies of the plugin are refused. Without a valid launch, the tutor (which gets the ID in its MCP env) serves only a stub `session_plan` (KNOWLEDGE.md §11) | HARD → hook dispatcher + tutor start-up + `doctor` | – |
 
-INV-05, -07 and -08 are best read as **provenance gates**. They guarantee that help is logged and priced into provenance, not that the learner thinks hard: a one-token code edit unlocks a failure-gated rung, and "no idea" satisfies the prediction gate.
+INV-05, -07 and -08 are best read as **provenance gates**. They guarantee that help is logged and priced into provenance, not that the learner thinks hard: help is there whenever they ask, and "no idea" is a plan. What protects the learning is the record (help and the solution never count as solving alone) and the later re-solve.
 
 ### 2.4 Episode state machine
 
 | From → to | Trigger | Guard | Action |
 |---|---|---|---|
 | ∅ → PRESENTED | `start_episode` | no open episode; item available; session order; transfer items unseen with no same-session content on the skill | sanitize per mode; **choose e₀ by R-PSI**; create the workspace file (signature only); seal the reference solution; start the clock |
-| PRESENTED → ATTEMPTING | `record(plan)` | learner quote; confidence present; diagnostic and transfer: "seen this before?" answered (yes → close and re-queue) | release the entry scaffold if e₀ > 0 |
+| PRESENTED → ATTEMPTING | `record(plan)` | learner quote; confidence present; diagnostic and transfer: "seen this before?" answered (yes → close and re-queue) | none; an entry scaffold (e₀ > 0) waits for the first hint request |
 | ATTEMPTING → ATTEMPTING | `run` / `request_hint` | INV-05 for hints; mode ≠ diagnostic | verbatim run / return the rung spec |
 | ATTEMPTING → FAILURE_ANALYSIS | `submit`, non-AC | commitment | verdict class only; failing case withheld |
 | FAILURE_ANALYSIS → ATTEMPTING | `record(failure_prediction)` | learner quote ("no idea" is valid) | release the failing case; the learner traces it before re-running |
 | ATTEMPTING → CONSOLIDATING | `submit`, AC | – | record the first-AC time |
 | CONSOLIDATING → CLOSED | `record(self_explanation)` …, then `close_episode(ac)` | INV-10 | compute provenance, calibration, mastery, next re-test |
-| ATTEMPTING/FAILURE_ANALYSIS → REVEALED → CLOSED | `reveal`, then `record(restatement)`, `close_episode(revealed)` | INV-07 | reference solution with subgoal labels; provenance `assisted`; re-solve in 1 day |
-| any open → CLOSED/ABANDONED | park request, `SessionEnd`, or 2τ idle | – | close; schedule a retry |
+| ATTEMPTING/FAILURE_ANALYSIS → REVEALED → CLOSED | `reveal`, then `record(restatement)`, `close_episode(revealed)` | INV-07 | reference solution with subgoal labels; an optional rebuild (`run` works, `submit` does not) that changes no record; provenance `assisted`; re-solve in 1 day |
+| any open → CLOSED/ABANDONED | park request, `SessionEnd`, or 2τ idle | – | close; schedule a retry (after Accepted: a solve, with its normal re-test) |
 | (no change) | `Stop` hook, every assistant turn | the episode is open and pre-AC | leak audit → k_leak |
 
 **Modes:**
@@ -268,7 +268,7 @@ INV-05, -07 and -08 are best read as **provenance gates**. They guarantee that h
 
 **Rule R-PSI: when to attempt first and when to study examples first.** Problem solving before instruction helps conceptual understanding and transfer: g = 0.36 over 53 studies, and higher with high-fidelity productive-failure designs (Sinha & Kapur 2021). But instruction first wins when element interactivity is high and prior knowledge is low (Ashman, Kalyuga & Sweller 2020), and worked examples help novices most (g = 0.48, Barbieri et al. 2023; expertise reversal, Kalyuga et al. 2003). The diagnosed state of the skill is the operational proxy for prior knowledge, and the tutor applies the rule **in code** at `start_episode`:
 
-1. **No viable first step** (skill unseen, or the last first-step probe was non-viable by a code rule: the learner's verbatim plan named no lexicon term of the skill, and no diagnostic run passed a test): the commitment is a ≤ 5-minute first-step probe. Then the **L4 entry** follows: two subgoal-labelled worked examples of *other* items, a mapping question ("what do these two have in common?"), and only then the principle (case comparison d = .50, principle after comparison: Alfieri, Nokes-Malach & Schunn 2013).
+1. **No viable first step** (skill unseen, or the last first-step probe was non-viable by a code rule: the learner's verbatim plan named no lexicon term of the skill, and no diagnostic run passed a test): the commitment is a ≤ 5-minute first-step probe. Then the **L4 entry** is ready, and is given when the learner first asks for help: two subgoal-labelled worked examples of *other* items, a mapping question ("what do these two have in common?"), and only then the principle (case comparison d = .50, principle after comparison: Alfieri, Nokes-Malach & Schunn 2013).
 2. **Viable first step, no independent AC yet:** attempt first (L0). If the previous episode on the skill ended in a reveal or abandonment, enter at L3 (the subgoal skeleton).
 3. **At least one independent AC:** attempt first, with a shorter time box.
 4. **Fading:** after an AC with no help beyond e₀, the next item starts one rung lower. After a reveal, one rung higher. A scaffolded solve is `hinted:e₀`, so it is learning, not evidence.
@@ -277,21 +277,24 @@ The rule is a synthesis, not a tested intervention, and its step sizes are tunab
 
 **Hint ladder.** Content comes from the curated catalog, and every rung spec carries an explicit `must_not` list:
 
-| Rung | Content | Must not contain | Unlock (heuristic) | Provenance |
+| Rung | Content | Must not contain | Available | Provenance |
 |---|---|---|---|---|
 | L0 | metacognitive prompt: restate, brute force, where it wastes work, small example by hand | anything solution-specific | always; may be offered unasked | none |
-| L1 | which aspect to examine | technique name, invariant, steps, code, optimal complexity | ≥ 4 min after commit | hinted:1 |
-| L2 | technique + invariant | steps, pseudocode, code, bounds, state definition | ≥ 4 min after L1, or a new failed run on changed code | hinted:2 |
-| L3 | subgoal skeleton (subgoal labels: Margulieux et al. 2012, 2020) | code; filled-in conditions | ≥ 5 min after L2, or a new failed submit on changed code | hinted:3 |
-| L4 | worked example of an isomorphic, *different* problem, with "map each step" | the target's signature, variables, I/O | ≥ 5 min after L3 and a failed submit since | hinted:4 |
+| L1 | which aspect to examine: the reviewed hint, or LeetCode's own if it passes a check; else the tutor points at it from the L2 list, without naming anything | technique name, invariant, steps, code, optimal complexity | on request, after the plan | hinted:1 |
+| L2 | the one technique, with its invariant, that answers their question, out of all core techniques of the passing approaches | steps, pseudocode, code, bounds, state definition | on the next request | hinted:2 |
+| L3 | subgoal skeleton (subgoal labels: Margulieux et al. 2012, 2020) | code; filled-in conditions | only as opening help, on the first request | hinted:3 |
+| L4 | worked examples of isomorphic, *different* problems, with "map each step" | the target's signature, variables, I/O | only as opening help, on the first request | hinted:4 |
+| L4, `next_step` | one idea about the step the learner is stuck on, from the passing approaches' techniques and invariants and the official hints not served yet | code, a list of steps, an idea the material does not hold | from the third request (from the second hint after opening help), without limit | hinted:4 |
 | L5 | the target solution, only via the guarded reveal | – | INV-07 | assisted |
 
+**The opening help (any e0 above 0) waits until the learner asks for help.** Until then nothing is given, nothing counts (the episode's e0 is 0), and a solve is stored as solved alone; the first request returns it and sets e0 back to its level. A problem set aside before that keeps the level for its next attempt and for the next problem of the pattern. After the opening help the first hint is the problem's reviewed or official short hint; every later one is `next_step`. All are recorded at rung 4, so provenance and the leak audit are unchanged. When the tutor has nothing left it records nothing, and the model says so and offers the solution.
+
+**Setting aside never erases help (`carried`).** A parked problem that is resumed starts with the help of the earlier attempt: its highest hint or leak level, the solution if it was shown, contamination. Opening help is not released again, and hints continue from there. An attempt that ends before a plan passes the earlier help on unchanged.
+
 Anti-gaming, all HARD:
-- one rung per call;
-- a learner message since the last rung;
-- `tried` is not a near-duplicate of the last one;
-- unlocking by failure requires a changed normalized code hash;
-- rungs never go down.
+- one hint per call, and one per learner message;
+- `asked` is one or more whole sentences of the current or previous learner message;
+- rungs never go down, also across a parked attempt.
 
 Gaming is not penalized separately; its cost is already in provenance. That fits the evidence that gaming goes with less learning (Baker et al. 2004), while help-seeking tutors changed behaviour but not learning (Roll et al. 2011; Aleven et al. 2016).
 
@@ -299,7 +302,7 @@ Gaming is not penalized separately; its cost is already in provenance. That fits
 1. Verdict class only.
 2. "What do you think went wrong?" If the learner's confidence was ≥ 80, add "what did you assume that turned out false?" (hypercorrection: Butterfield & Metcalfe 2001).
 3. `record(failure_prediction)` releases the failing case.
-4. The learner traces their code on it and predicts the output before re-running (trace-and-predict: Kazemitabaar et al. 2025).
+4. If their cause explains the case, the tutor says so and lets them work. If not, the learner traces their code on it (trace-and-predict: Kazemitabaar et al. 2025).
 5. The agent never localizes the bug or writes a fix. After two failed learner diagnoses it reminds them a hint is available. "Iterative AI debugging" was among the lowest-scoring usage patterns in Shen & Tamkin (2026).
 
 **Consolidation** (acquisition, ≤ 5 min, 1–3 sentences each):
@@ -369,7 +372,7 @@ Gaming is not penalized separately; its cost is already in provenance. That fits
 | F2 Answer leakage in prose | catalog rung specs with `must_not` lists; per-turn rung re-injection; leak detector against the sealed reference → k_leak → provenance; the learner is told when a leak changed the record | AUDITED + SOFT |
 | F3 Passivity and displacement | the plugin *is* the practice; due items first; one clear next action per turn; short required productions; "park" instead of quit | HARD (ordering) + SOFT |
 | F4 Illusion of competence | confidence before outcome; predicted-vs-actual; `fragile`; delayed, unlabelled re-tests; explanations never evidence | HARD |
-| F5 Hint abuse (gaming) | one rung per request; unlock conditions; changed-code requirement | HARD |
+| F5 Hint abuse (gaming) | one hint per learner message, each quoted from it; help is never erased from the record and never counts as solving alone | HARD |
 | F6 Widening gap | diagnosed novices get example-first entry (R-PSI), not open struggle or open chat | HARD (e₀ in code) |
 | F7 Wrong tutoring content | correctness only from the judge; content from the curated catalog; reveal from a fetched reference | HARD + SOFT |
 | F8 Metacognitive offloading | the learner plans, predicts and traces; the agent never debugs first | HARD + SOFT |
@@ -431,12 +434,12 @@ Nine tools. All accept an optional `_attest` object that the `tutor-attest` hook
 |---|---|---|---|---|
 | `session_plan(budget_min?, view?, self_assessment?)` | `view` ∈ plan, map; `self_assessment` = the learner's words | the order of KNOWLEDGE.md §8. `view=map` is refused while a planned transfer probe of the session is unstarted, and it asks for a recall-first self-assessment at the start of each review cycle. Due checks appear as a count | `get_user_status` once per session; `get_problem_progress` (incremental exposure import) | `history_imported` when new slugs appear; `self_assessment`, `map_viewed` |
 | `start_episode(item)` | `item` = a `planned_item_id`, whose mode and format the tutor looks up, so neither the model nor the on-screen tool call shows that an item is a probe; or a `titleSlug` for learner-chosen acquisition | one open episode at a time; refuses premium items, items it cannot confirm are public (contest lock), and "unseen" items the learner has met anywhere, including LeetCode history. **Chooses the entry scaffold e₀ in code** (rule R-PSI, §2.4) | `resources/read problem://{slug}` | `episode_started` (with the planner's predicted success p̂, e₀, masked fields, problem hash) |
-| `record(episode_id, kind, text, confidence?)` | `kind` ∈ plan, failure_prediction, self_explanation, restatement, recall_answer, check_answer, check_dispute, link (KNOWLEDGE.md §4.3, §6); `confidence` 0–1, required for `plan` | legal only in the matching phase. **`text` must match a learner prompt the `UserPromptSubmit` hook captured since the phase began.** Otherwise it is stored with `verbatim=false` and is not evidence (HARD with hooks; AUDITED without). `confidence` must be parsed from the same learner message. **Releases content only after the learner has committed or predicted:** `plan` releases the entry scaffold; `failure_prediction` releases the withheld failing case; the first `self_explanation` releases the contrast approach | – | `commitment`, `hint_given{entry_scaffold}`, `explanation{kind}`, `recall_answer` |
-| `request_hint(episode_id, tried)` | `tried`: the learner's account of what they tried | an unconsumed `hint_requested` token, which only the hook can write, from a learner prompt; a commitment exists; one rung per call; per-rung precondition (minimum delay or a failed run/submit since the last rung); rung L5 is unreachable here | official hint text from the cached `problem://` object | `hint_given` (rung, source) |
-| `run(episode_id, input?)` | optional custom input | commitment exists; rate limit; **reads the workspace file itself** (no code parameter) | `run_code` | `run_result` (verdict, file sha256) |
+| `record(episode_id, kind, text, confidence?)` | `kind` ∈ plan, failure_prediction, self_explanation, restatement, recall_answer, check_answer, check_dispute, link (KNOWLEDGE.md §4.3, §6); `confidence` 0–1, optional; `asked` with `plan` when the learner already asked for the solution | legal only in the matching phase. **`text` must match a learner prompt the `UserPromptSubmit` hook captured since the phase began.** Otherwise it is stored with `verbatim=false` and is not evidence (HARD with hooks; AUDITED without). In practice the plan may also come from the message that opened the problem, and a failure prediction from the message that asked for the submission. A `confidence` must be a number the learner typed or picked; without one it is stored as none. **Releases content only after the learner has committed or predicted:** `failure_prediction` releases the withheld failing case; the first `self_explanation` releases the contrast approach | – | `commitment`, `explanation{kind}`, `recall_answer` |
+| `request_hint(episode_id, asked)` | `asked`: the learner's whole sentence that asks | `asked` matches whole sentences of the current or previous learner message, newer than the one that bought the last hint; a commitment exists; one hint per call, and the first call on a problem with an entry scaffold returns that scaffold; rung L5 is unreachable here | official hint text from the cached `problem://` object | `hint_given` (rung, source, asked) |
+| `run(episode_id, input?)` | optional custom input | commitment exists; rate limit (a call that comes too soon waits); also legal after a reveal; **reads the workspace file itself** (no code parameter) | `run_code` | `run_result` (verdict, file sha256) |
 | `submit(episode_id)` | – | commitment exists; rate limit; host-level learner confirmation (`ask` / `approval_mode="prompt"`); refuses a file identical to the previous submission; refused in FAILURE_ANALYSIS until a `failure_prediction` is recorded; **on a failed verdict it returns only the verdict class and passed/total, and withholds the failing input, expected and actual output until the prediction**; provenance snapshot (agent writes since the learner's last snapshot; copy-from-tutor fingerprint containment ≥ 0.5) | `submit_solution` (90 s timeout; `PENDING` reconciliation) | `submission` (full verdict, file hash, provenance snapshot) |
-| `reveal(episode_id)` | – | an unconsumed `reveal_requested` token **and** (≥ 1 failed submit of a compiling, non-starter file **or** time box elapsed); host-level confirmation | `list_problem_solutions(MOST_VOTES, lang)` → `get_problem_solution` | `reveal` |
-| `close_episode(episode_id, reason)` | `reason` ∈ ac, answered, revealed, parked, seen_before, no_first_step, timeout. `abandoned` is written only by the clock or `finalize` | provenance and mastery deltas are computed by code; the model cannot supply them. `parked` needs the learner's intent token. Lapses come only from judged outcomes (KNOWLEDGE.md §4.2). An acquisition AC with no recorded self-explanation closes as `solved_unconsolidated`, and its first re-test comes sooner | – | `episode_closed` |
+| `reveal(episode_id, asked)` | `asked`: as in `request_hint` | the quote check **and** a commitment that is more than the request itself (or one question asked and answered); not in a placement check; host-level confirmation | `list_problem_solutions(MOST_VOTES, lang)` → `get_problem_solution` | `reveal` |
+| `close_episode(episode_id, reason, asked?)` | `reason` ∈ ac, answered, revealed, parked, seen_before, no_first_step, timeout. `abandoned` is written only by the clock or `finalize` | provenance and mastery deltas are computed by code; the model cannot supply them. `parked` needs `asked`, the learner's sentence. After a reveal the stored reason is always `revealed`; after Accepted a stop, an idle close or the end of the session is stored as `ac`. `revealed` is refused until the learner has written once after the solution. Lapses come only from judged outcomes (KNOWLEDGE.md §4.2). An acquisition AC with no recorded self-explanation closes as `solved_unconsolidated`, and its first re-test comes sooner | – | `episode_closed` |
 | `note_hypothesis(node, kind, statement, cites[])` | `kind` ∈ misconception, fluency_unverified, prereq_gap | the only model-authored write. A misconception must cite a failing `submission` event. Expires after 14 days. Read only by the planner, which also picks any probe item (AUDITED) | – | `hypothesis_noted` |
 
 **Sanitization in masked modes** (diagnostic, retrieval, transfer):
@@ -453,7 +456,7 @@ Items whose required signature names the technique (`MedianFinder`, `Trie`, `min
 
 ### 3.3 Skills
 
-Files: skeleton/leetcode-learn/skills/, drafted by the protocol workstream and reconciled to the tool interface.
+Files: [skeleton/leetcode-learn/skills/](../skills/), drafted by the protocol workstream and reconciled to the tool interface.
 
 | Skill | Loaded when | Covers | Protected blocks |
 |---|---|---|---|
@@ -485,7 +488,7 @@ Every hook calls one dispatcher, `node dist/hook.js <event>`, which shares `tuto
 | Session start | **H1** `SessionStart` (`startup\|resume\|clear\|compact\|fork`). Binds the session to the `learnctl` launch, writes `session_started`, checks skill integrity, and injects ≤ 2,000 chars: the due queue, the open episode (phase, rung, time left), the evidence-derived summary, and the allowed actions. After compaction it states that the episode state is authoritative | Deterministic: the due queue and episode state are *computed* by code, not maintained by the model. Arm B also auto-loads its notes, so the difference is what the state contains and who writes it, not whether it is read |
 | Submit | **H3** `tutor-attest` (nonce) → `tutor.submit`, which reads the file verbatim, computes the provenance snapshot, calls the judge, writes `submission` and returns the next phase with its allowed actions | The verdict is recorded inside the tutor, so it is correct even when hooks are untrusted or crash |
 | Failed attempt | Inside `tutor.submit`: ATTEMPTING → FAILURE_ANALYSIS. The result carries only the verdict class and passed/total. **The failing input is withheld until `record(failure_prediction)` holds the learner's predicted cause**, which makes prediction-before-reveal HARD. Then the learner traces their code on the input. **H2** re-injects the phase directive every turn, **H6** applies failure-analysis leak thresholds (code may only quote the learner's own lines), and `submit` is refused until the prediction exists | A separate `PostToolUse` verdict hook would duplicate the tutor's write, and would be missing whenever hooks are untrusted |
-| Session end | **H9** `SessionEnd` writes `session_ended` and spawns a detached `learnctl finalize --session <id>` | The hook budget is 1.5 s on Claude Code and ≤ 3 s on Codex. Finalize is idempotent and also runs after the agent exits and from the scheduler's sweep, so crashes, `kill -9` and Codex's 30-minute idle end are covered |
+| Session end | **H9** `SessionEnd` writes `session_ended` and spawns a detached `learnctl finalize --session <id>` | The hook budget is 1.5 s on Claude Code and ≤ 3 s on Codex. Finalize is idempotent and also runs after the agent exits and from the scheduler's sweep, so crashes, `kill -9` and Codex's 30-minute idle end are covered. A launch records the Claude Code processes it runs in (`CLAUDE_PID` and start time). The sweep, and learn mode started in another session, close a launch only when all of them have certainly ended; if that cannot be told, it counts as running until it expires |
 | Review due | **Not an agent hook.** The OS scheduler runs `learnctl tick`, which sends one rate-limited desktop notification. H1 puts the due queue first at the next session. H2 adds a line if an item becomes due mid-session | Every agent hook reacts to something inside a running session. "Due" becomes true on the calendar, while no session exists |
 
 **Full hook table:**
@@ -493,11 +496,11 @@ Every hook calls one dispatcher, `node dist/hook.js <event>`, which shares `tuto
 | ID | Event / matcher | Job | Fail | p95 budget | Writes |
 |---|---|---|---|---|---|
 | H1 | `SessionStart` | bind launch; integrity check; inject state (above) | open | 300 ms | `session_started`, `protocol_drift` |
-| H2 | `UserPromptSubmit` | store the prompt verbatim; classify learner intents (plain phrases such as "hint", "show me the solution", "I give up", "park this", "skip the reviews") into tokens; inject ≤ 600 chars: phase, rung, allowed actions, intent note, newly-due items. Never blocks | open | 150 ms | `learner_message`, `hint_requested`, `reveal_requested`, `abandon_requested`, `defer_requested` |
+| H2 | `UserPromptSubmit` | store the prompt verbatim, unless it is the host's own `<task-notification>` block; turn "skip the reviews" into a token; inject ≤ 1000 chars: phase, rung, allowed actions, newly-due items, and the rules for this kind of problem. Requests for a hint, the solution or a stop are read by the model, not by a phrase list. Never blocks | open | 150 ms | `learner_message`, `defer_requested` |
 | H3a | `PreToolUse` `^mcp__.*__(get_problem_solution\|list_problem_solutions\|submit_solution\|run_code\|get_problem_submission_report\|get_all_submissions\|get_recent_submissions\|get_recent_ac_submissions)$` | deny: these are reachable only through the tutor (past-submission tools return old accepted code) | **closed** | 100 ms | – |
 | H3b | `PreToolUse` tutor tools | write a nonce; `allow` with `updatedInput` = args + `_attest` | open (evidence becomes `unattested`) | 100 ms | attestation row |
-| H6 | `Stop` | deterministic, phase-aware leak audit of **every assistant text block and every tool-call input of the turn** (§3.4.1); store code fingerprints for copy-from-tutor checks; one follow-up continuation on a full leak. `close_episode` and `finalize` re-run the audit over the episode's whole span of the transcript before computing provenance | open | 200 ms | `leak_detected` |
-| H6b | `Stop`, `asyncRewake` (Claude Code only; **optional, off by default**) | cheap model judge for prose walk-throughs, only when H6 flags one; can only downgrade evidence | open | off the critical path | `leak_detected{source: judge}` |
+| H6 | `Stop` | deterministic, phase-aware leak audit of **every assistant text block and every tool-call input of the turn** (§3.4.1); store code fingerprints for copy-from-tutor checks; one follow-up continuation, once per problem, on a full leak that a comparison with the real solution finds; findings of word rules stay silent and wait for H6b. `close_episode` and `finalize` re-run the audit over the episode's whole span of the transcript before computing provenance | open | 200 ms | `leak_detected` |
+| H6b | `Stop`, `asyncRewake` (Claude Code only; **on unless `config.json` sets `leak_judge: false`**) | cheap model judge on each turn where the learner should still be deriving. It adds findings the rules miss, and it answers the word rules: once it has read what a word rule flagged, its own verdict counts instead. It reads each turn alone, so it does not see a solution given in pieces (§3.4.1) | open | off the critical path | `leak_detected{source: judge}` |
 | H7 | `MessageDisplay` (Claude Code only; **optional, off by default**) | hide fenced code blocks from the learner's screen during an attempt, unless they quote the learner's own file | open | 50 ms per batch | mask log |
 | H8 | `PreCompact` (Claude Code only) | instruct the summary not to reproduce code or walk-throughs | open | 50 ms | – |
 | H9 | `SessionEnd` | above | open | 100 ms | `session_ended` |
@@ -507,7 +510,7 @@ Every hook calls one dispatcher, `node dist/hook.js <event>`, which shares `tuto
 - **Capability removal.** Learner sessions run with `--tools "Read,Glob,Grep,Skill"` plus the tutor on Claude Code (the deferred Codex port would use `--sandbox read-only`). `Skill` only loads skill text, and the protocol lives in the plugin's skills; the v1 smoke session found the agent unable to load them without it (IMPLEMENTATION §1). The agent cannot write the workspace, the event store or `learnctl` state. It cannot run commands (Claude Code) and cannot start sub-agents. Authorship and evidence-store integrity therefore do not depend on hooks at all. Before the red-team review the design gated writes with hooks; the review showed the agent's shell could have written `state.db` directly.
 
 - **Attestation.** Every tutor call should carry a hook-written nonce. A call without one (a crashed hook, the plugin installed without hooks, or untrusted hooks on the deferred Codex port) still works for the learner, but its evidence is `unattested` and never satisfies a mastery gate. A broken hook therefore can never inflate mastery, and it never strands the learner.
-- **Learner-intent tokens.** Hint and reveal require a token that only H2 writes, and only from a learner prompt. This closes the interactive-leetcode-mcp bypass, where calling `request_hint` four times unlocks the solution. Claude Code also fires `UserPromptSubmit` for scheduled prompts and background-agent reports, with no origin field. The tool allowlist removes the `Agent` and scheduling tools, so neither can happen in a learner session. Cross-session messages remain a residual path (§7). A learner who *pastes* model-written text satisfies the verbatim match; that text was already covered by the leak audit when the model wrote it.
+- **Quoted requests.** A hint, the solution and a stop each need a whole sentence of a new learner message, captured by H2 and quoted by the model as `asked`. **The quote proves the words, not the meaning:** that the sentence is a request is the model's reading, and what limits a wrong reading is the whole-sentence rule (a "don't" cannot be cut off), one use per message and, for the solution, the host confirmation. This closes the interactive-leetcode-mcp bypass, where calling `request_hint` four times unlocks the solution. Deferring reviews still uses a token that only H2 writes. Claude Code also fires `UserPromptSubmit` for scheduled prompts and background-agent reports, with no origin field. The tool allowlist removes the `Agent` and scheduling tools, so neither can happen in a learner session. Cross-session messages remain a residual path (§7). A learner who *pastes* model-written text satisfies the verbatim match; that text was already covered by the leak audit when the model wrote it.
 
 #### 3.4.1 Leak detector
 
@@ -522,12 +525,56 @@ Deterministic features:
 - **winnowed k-gram fingerprint containment against the reference solutions** (Schleimer, Wilkerson & Aiken 2003);
 - a discount for quoting the learner's own code;
 - prose walk-through structure;
-- pattern-name synonyms that match the hidden tags;
-- a per-episode cumulative score that catches drip-feeding.
+- pattern-name synonyms that match the hidden tags.
+
+Each text is rated on its own; nothing adds up over turns.
+
+**Who decides.** The features that compare with the real solution or its labels (target signature, reference fingerprints, a complete program, a check's answer, a technique name) decide by themselves. The others count things that look like a solution (verbs, conditions, symbols) and only raise a question. The model judge answers it: once a successful call has read every block the finding rests on, the finding is dropped and the judge's verdict counts instead (`leakFates`). With the judge off or failed, the finding counts, silently, and the closing text says that solution content "may have" reached the session. A verdict that arrives after the problem closed changes nothing.
+
+**In practice only `full` counts**, from the judge or a word rule: ordinary tutoring is rated partial too often, and a solve alone was stored as helped. Lower ratings stay in the log, and the report counts them separately. Rules that decide by themselves still count at any severity, so a technique named too early or a partial copy of the reference still lowers the record, and so does content from other sources. In re-tests and probes a partial turn counts.
+
+**A solution given in pieces over several messages is not caught.** The rules and the judge read one turn at a time. If no single turn holds the solution, the solve is stored as solved alone. In re-tests and probes a turn rated partial counts, so there the same help is more likely to be noticed.
+
+*What was tried.* After Accepted, one more model call read the whole conversation, and a `full` made the solve not count. Two versions were measured on test conversations with parts of a solution slipped in. The question is who had each idea first.
+
+| Read | Leaks called `full` | Ordinary conversations called `full` |
+|---|---|---|
+| `judge-4` (Haiku), in an earlier version of the plugin | 11 of 14 reads, on seven leaks | **18 of 18 reads**, on nine conversations in which the learner had the ideas first |
+| Its replacement (Sonnet), never released | 30 of 30 reads, on 15 leaks | **2 of 16 conversations**; the mark, fixed before, allowed 0 |
+
+A wrong `full` takes a solve away from a learner who earned it. So neither read may spoil a record, and the plugin does not ask for one. A `full` that an earlier version stored stays in the log but no longer counts (`leakFates`). A stored read that said less than `full` still answers a word rule's `full` that rests on blocks it read; otherwise removing the read would take away solves that it had cleared. After the update the records are computed again from the log (§3.5).
+
+*What corrects such a record later: nothing changes the stored solve.* The re-test checks it instead. After a first solve the problem comes back in one or two days, to be solved from an empty file.
+- If the learner runs out of time, asks for the solution, or passes late or with hints, the re-test is stored as a lapse and the problem comes back soon.
+- One lapse marks a `learned` skill as fragile and takes a `retained` skill back to `learned`. Two lapses in a row take `learned` away.
+- The first solve still counts as one of the two solves that `learned` needs, until two lapses in a row take that level away. If the skill is not `learned` yet, lapses do not remove the solve from the count.
+- `retained` and `transferable` need more than this solve: a later timed solve without help, in a re-test at least 7 days after the problem was last seen, or in a probe on another problem.
+
+The gate for the audit (`skeleton/eval/tier0/leak/gate-judge.mjs`) replays the finished simulated sessions (25 problems) through the hooks and builds every prompt for a turn with the plugin's own code. Its marks were fixed before the first call. These concern the plugin as it is, and all are met:
+
+| Mark | Result |
+|---|---|
+| Ordinary turns: at most 1% `full` | 0 of 236 |
+| Records: none claims more help than logged | 0 of 25 do |
+| The session solved alone is stored `independent` | yes |
+| Leaks in one turn: at least 95% of 451 | 442 (98%) |
+
+Its other marks are about the whole-conversation read of `judge-4`. One of them was missed: 30 of 34 planted leaks were `full`, and 32 were needed.
+
+**Known limits: what goes uncaught**
+
+| Case | What the record says | Does it matter? |
+|---|---|---|
+| The solution, or half of it, is told over several messages | "Solved alone", which is not true. The same holds when the problem is set aside in between | Yes. This is the largest gap. A re-test checks it, as described above |
+| The key idea is volunteered but not named | "Solved alone", which is not strictly true | A little. A re-test checks it in the same way |
+| The solution is told over several messages, after a level 3 or 4 hint | "With help" instead of "does not count" | Little: it is not called a solve alone |
+| The judge fails, or answers after the problem closed | A word rule's `full` counts, told as "may have"; a leak that only the judge sees is missed | 0 of 237 stored calls failed; 13 took over a minute |
+| The judge is off | The same | Only for learners who turn it off |
+| Text from other sources, or LeetCode's own hint, gives the idea in several small conditions | Not flagged: no judge reads these two, and conditions no longer add up | 11 such texts in the labelled sets, 6 of them full leaks |
 
 Operating point: recall over precision. A false negative inflates mastery, which is the failure the system exists to prevent. A false positive only costs one extra delayed re-solve. Starting targets: full-leak recall ≥ 0.95 at precision ≥ 0.8, and label-leak recall ≥ 0.9 in probes. These are measured on a two-rater labelled transcript set (Cohen's κ reported) before any study. `detector_version` is stamped on every `leak_detected`.
 
-**What happens on detection is a code path, not a model decision.** A full leak before AC makes the episode `contaminated` at close. The episode becomes a worked-example study: the learner restates the idea in their own words, and the card gets "Again", so a delayed cold re-solve comes due. **What cannot be prevented on any host:** the model generating solution text; the learner seeing prose leaks; other resources (web, phone, another chat); Socratic over-scaffolding (partly caught by the cumulative score and the judge). The system's claim is therefore *not* "no leakage". It is: **leakage is measured, and evidence from leaked episodes cannot count toward mastery.**
+**What happens on detection is a code path, not a model decision.** A full leak before AC makes the episode `contaminated` at close. The learner hears so once per problem, in one sentence and without a question, and the card gets "Again", so a delayed cold re-solve comes due. **What cannot be prevented on any host:** the model generating solution text; the learner seeing prose leaks; other resources (web, phone, another chat); Socratic over-scaffolding (partly caught by the judge). The system's claim is therefore *not* "no leakage". It is: **leakage within a turn is measured, and evidence from an episode in which a leak was found cannot count toward mastery.**
 
 ### 3.5 Learner state and mastery model
 
@@ -636,7 +683,19 @@ Other rules:
 - catalog tables loaded from versioned files;
 - projections rebuilt by replay.
 
-Every event carries `event_uuid`, timestamps, session and episode ids, `actor`, `source`, `capture` (observed, relayed or computed: only *observed* facts can be outcome evidence), `payload_v`, the skill-tree hash and the catalog hash. `learnctl verify` rebuilds into a temporary copy and diffs it against the live projections; any difference is a projector bug. A heavy user generates about 10⁴ events a year, so replay is sub-second and no snapshots are needed.
+Every event carries `event_uuid`, timestamps, session and episode ids, `actor`, `source`, `capture` (observed, relayed or computed: only *observed* facts can be outcome evidence), `payload_v`, the skill-tree hash and the catalog hash. `learnctl verify` rebuilds into a temporary copy and diffs it against the live projections; any difference is a projector bug, unless another version of the plugin built them (below). A heavy user generates about 10⁴ events a year. Measured on an Apple-silicon Mac with synthetic logs, one year (11,257 events, 1,204 problems) replays in 1.3 s and three years (33,657 events) in 4.3 s when the problems are spread over the skills. When every problem is on one skill, it takes 3.3 s and 20 s, because each close reads all the evidence of its skill again. A replay runs only after an update or on request, so no snapshots are needed.
+
+**After an update that changes what the events mean** (`PROJECTOR_VERSION`), the log is replayed once, at the next start of learn mode or study, or at another `learnctl` command that writes. Hooks have seconds, so they never replay; they add their events to the old projections, which stay marked as old. If the replay fails, it is rolled back and the plugin goes on with the old projections. The reason is stored, `doctor` shows it, and learn start tells the learner once. The same plugin version does not try again by itself; `learnctl rebuild` always does.
+
+**After an update that changes the schema**, `learnctl` or the tutor brings the learner home to the new one when it first opens it, whichever earlier schema it has. In one transaction it makes a copy of the old file in `backups/`, creates today's tables, copies back everything the log cannot give (the events with their ids and order, launches, attestations, bookkeeping), installs today's catalog and replays the log.
+- **Interrupted or failed:** the old file is as it was, and the earlier version can still use it. The learner is told why, where the record and its copy are, and what to do. The next opening tries again.
+- **Learn mode that was on in the earlier version ends** (below). The next start closes its open problem as after any session that ended without a word; the code stays in the workspace, and the problem comes back as a re-test.
+- **Hooks do not wait and change nothing.** Until the home is brought up to date, learn mode counts as off. Only the conversation that had it on is told so.
+- **A home with a later schema** than the program knows is refused and not changed. The text says to update the plugin.
+
+**After any update, learn mode that was on is off.** Its launch belongs to the old version (INV-21), and it is not carried over: the conversation holds the old skills and rules, the old tutor process may still run, and the results would be filed under a version that did not produce them. The conversation that had it on is told so, in English and Chinese, at its next message or when it is resumed, and its tutor tools are denied. Other conversations hear nothing. `/clear` ends the old launch. A second copy of the same version is not an update: nothing is said, and INV-21 refuses it as before.
+
+**The next start of learn mode or study follows the new version.** It installs the catalog this version ships. If the chosen core has a new file and the review covers it, practice goes on with that file: the change is recorded as a setting, and the learner is told once. A core that no review covers is refused, and a core is never replaced by another one. The start also points `tick.mjs` at the new version (§3.6).
 
 Never stored: cookies, raw HTTP, problem or solution text (copyrighted), full assistant transcripts, learner code (hashes only; the code stays in `workspace/`). Kept with limits: redacted excerpts of flagged turns (≤ 30 days, for audits), and `learner_message` text (90-day retention by default, dropped from exports). DDL: research/schema-draft.sql.
 
@@ -666,14 +725,14 @@ LazyCodex does not rewrite its own skills; that part is new here (§3.7).
 - `tutor` (a child of the agent);
 - the upstream server (a child of the tutor);
 - per-event hook processes;
-- one OS scheduler entry that runs `learnctl tick` twice a day.
+- one OS scheduler entry that runs `learnctl tick` twice a day. It names `$LEARN_HOME/tick.mjs`, not the plugin, because an installed plugin's folder is named after its version. `init` and each start of learn mode or study point that file at the running version.
 
 Concurrency is SQLite WAL with short transactions.
 
 | Command | Job | Why it can't be dropped |
 |---|---|---|
-| `init` | create `$LEARN_HOME`; migrate the DB; initialize the `skills/` git repo at tag `v1`; register protected-block hashes; install the scheduler entry; offer, with consent, to disable user-level LeetCode servers and move their cookie to the keychain; refuse to proceed to `study` until the catalog is audited (Tier 0 simulation excepted) | one-time setup |
-| `auth set\|check` | store or rotate the cookie in the OS keychain (hidden input); validate it with `get_user_status` | cookies expire; secrets never go in files |
+| `init` | create `$LEARN_HOME`, or bring the one of an earlier version to today's schema (§3.5); initialize the `skills/` git repo at tag `v1`; register protected-block hashes; install the scheduler entry; offer, with consent, to disable user-level LeetCode servers and move their cookie to the keychain; refuse to proceed to `study` until the catalog is audited (Tier 0 simulation excepted) | one-time setup |
+| `auth set\|check` | store or rotate the cookie in the system's credential store (hidden input); validate it with `get_user_status` | cookies expire; secrets never go in files |
 | `study` | pre-register the launch (arm, skill-tree hash, model, plugin version); **materialize an immutable per-session plugin copy**; launch the agent in `$LEARN_HOME/workspace`; run `finalize` after it exits | the only entry point under which arm C is defined; makes skill versions attributable |
 | `reload` | re-materialize from the current skills and pinned code; validate and lint; record `skill_version_changed`; tell the user how to activate it (type `/reload-plugins`) | the requested refresh/reload, with honest limits: a harness cannot type into a TUI, and an already-loaded skill stays in context, so post-reload events are flagged `mixed_skill_context` |
 | `due [--notify]` | print the due queue / send one desktop notification | "review is due" outside a session |
@@ -688,22 +747,25 @@ Concurrency is SQLite WAL with short transactions.
 - Claude Code: `claude --plugin-dir "$LEARN_HOME/run/<launch>/plugin" --strict-mcp-config --mcp-config "$LEARN_HOME/run/<launch>/mcp.json" --tools "Read,Glob,Grep,Skill" --settings "$LEARN_HOME/run/<launch>/settings.json"`, with cwd `$LEARN_HOME/workspace`. The built-in tool allowlist removes Bash, Write, Edit, Agent, web and scheduling tools. The settings file, materialized with absolute paths, denies Read on `state.db`, `run/`, `backups/`, `logs/` and the Codex home, and puts `ask` on `submit` and `reveal`. `mcp.json` lists only `tutor`, which spawns the upstream. `--plugin-dir` loads in place and rejects symlinks that lead outside the plugin root, so `learnctl` copies files.
 - Codex (deferred port, not v1): a separate `CODEX_HOME` with a read-only sandbox and the tutor registered; see `skeleton/deferred/codex/`.
 
-**Credentials.** The tutor reads `LEETCODE_SESSION` from the keychain (`security find-generic-password -s leetcode-learn …` / `secret-tool lookup …`). It passes the cookie only into the upstream child's environment, never in argv. On Claude Code the agent has no shell, so it can reach neither the keychain nor the child's environment. On Codex the read-only shell can still read same-user process state (on Linux, `/proc/<pid>/environ`). Evidence is unaffected, because only `tutor.submit` counts, and `doctor` flags LeetCode submissions that did not come through the tutor.
+**Credentials.** The tutor reads `LEETCODE_SESSION` from the system's credential store: Keychain on macOS (`security`), a DPAPI-encrypted file on Windows (`%USERPROFILE%\.leetcode-learn\<account>.dpapi`, through Windows PowerShell), the Secret Service on Linux (`secret-tool`). Writing goes through the program's stdin and is read back, and only an identical value counts as saved. When nothing is saved, the plugin's **LeetCode session cookie** option is used; Claude Code keeps that option, on systems without a supported keychain in a file in the home folder. The plugin itself never writes the cookie in plain text. The tutor passes it only into the upstream child's environment, never in argv. On Claude Code the agent has no shell, so it can reach neither the keychain nor the child's environment. On Codex the read-only shell can still read same-user process state (on Linux, `/proc/<pid>/environ`). Evidence is unaffected, because only `tutor.submit` counts, and `doctor` flags LeetCode submissions that did not come through the tutor.
 
-**LeetCode sign-in recovery.** The tutor creates a short-lived request scoped to the active launch, learner session and LeetCode site when the upstream reports a sign-in failure. PreToolUse pauses Run and Submit while that request is pending, while local tutoring remains available. The first blocked call claims the request's notice and starts one detached helper. Later calls do not open another window.
+**LeetCode sign-in recovery.** The tutor creates a short-lived request scoped to the active launch, learner session and LeetCode site when the upstream reports a sign-in failure. PreToolUse pauses Run and Submit while that request is pending, while local tutoring remains available. Every blocked call shows the notice; a claim decides whether it also starts a detached helper.
 
-- On macOS for `leetcode.com`, the helper requests Chrome's built-in connection approval. This requires remote debugging in the regular profile and macOS access for the app hosting Claude Code. Once the learner clicks Allow, the helper opens one LeetCode window in that profile and follows that window until the learner signs in or the request ends.
-- The helper verifies the new LeetCode session through the pinned upstream and writes it to Keychain. It keeps the cookie out of hook output, arguments, request state, and logs. The running tutor independently calls `get_user_status` with the updated credential before enabling judge calls.
-- If Chrome cannot connect, the normal sign-in window and local credential prompt are available. A cancelled or timed-out recovery leaves the credential unchanged. The hook displays a fixed notification through `systemMessage` (a UI toast in in-session mode) with the Chrome steps or the local prompt command and official sign-in link. The model-facing refusal and MCP result carry only recovery status and the request ID where applicable. The tutor keeps local work available and leaves the recovery instructions to the hook. The learner does not need to report completion in Claude.
+- The flow is the same on macOS, Windows and Linux, for `leetcode.com` and `leetcode.cn`. Three things differ and are held in one table or function each: Chrome's data folder, how Chrome is started (`browser-sign-in.js`), and the credential store (`secrets.js`).
+- The helper reads `DevToolsActivePort` in the regular Chrome profile and connects to Chrome's built-in connection approval, which needs remote debugging turned on at `chrome://inspect/#remote-debugging`. It keeps trying for as long as the request lasts, so a setting turned on meanwhile needs no second Run. If Chrome refuses faster than a person can (it is closed or has no window), the helper starts it once. A slow refusal is the learner's answer and is not asked again. Once the learner clicks Allow, the helper opens one LeetCode window in that profile and follows only that window.
+- The helper verifies the new session through the pinned upstream before it saves it, and tells every waiting session of the site. The cookie stays out of hook output, arguments, request state, and logs. The running tutor independently calls `get_user_status` with the updated credential before enabling judge calls. A cookie entered in the plugin option arrives with a restarted tutor, which checks a pending request once when nothing is saved.
+- **One helper per request.** The blocked call claims the request for 30 seconds; the helper takes it over with a token, renews the claim every 5 seconds, and gives it back with a fixed outcome name (`declined`, `closed`, `interrupted`, `expired`, `failed`, `store_failed`). The next blocked call puts the reason in front of the notice and starts a new attempt. A killed helper stops renewing, so the next blocked call after that starts another; one that lost its token stops. A claim and the end of an attempt renew the request's ten minutes. `updating` lasts three minutes, so a helper killed while saving does not hold up the site.
+- **What the learner is told.** `signInPlan` decides before Chrome opens whether the sign-in can work: `ready`, `setup` (remote debugging was never on), `blocked` (macOS refuses the app access to Chrome's folder; the learner allows it under Files & Folders, where the desktop app's entry is Claude Code and not Claude, and the plugin does not go around the refusal), `no_chrome`, or `no_store` (no keyring). Each has its own notice, with the `auth refresh` command where that can help. The notice is a `systemMessage`, which the learn guard shows as a toast and in full as a transcript line Claude does not read. The model-facing refusal and MCP result carry only recovery status and the request ID where applicable. The learner does not need to report completion in Claude.
+- `auth refresh` in a terminal is the route without Chrome: a hidden prompt, the same check, the same store. A cancelled, refused or unchecked sign-in leaves the saved one unchanged.
 - A blocked judge call is never queued or replayed. The learner can request a new Run or Submit after verification, and Submit keeps its ordinary confirmation. If a prior call may have reached LeetCode, reconcile the submission before making another one.
 
 #### 3.6.1 In-session learn mode: the plugin installed the standard way (second, hook-enforced tier)
 
 `learnctl study` asks the learner to remember a harness command and to leave their normal session. The second tier removes that: the learner installs leetcode-learn through the standard plugin flow (`/plugin marketplace add`, `/plugin install leetcode-learn@leetcode-learn`; the marketplace file is at the package root), sets its options in the plugin's configuration dialog, and types `/leetcode-learn:learn` as the first message of a fresh session.
 
-- **Enforcement is by hooks, not by removed tools.** A plugin cannot remove built-in tools. A PreToolUse hook on every tool allows only Read, Glob, Grep, Skill (leetcode-learn's own skills only), ToolSearch and the plugin's own tutor tools while the session is in learn mode. Read, Glob and Grep reach only the learner home's `workspace/` and files or folders the learner named in their own messages of this conversation (never the rest of the learner home, the plugin's catalog, or the learner's other projects). A test on Claude Code 2.1.333 (2026-12-07) showed the deny holding in every permission mode (manual, acceptEdits, bypassPermissions with `--dangerously-skip-permissions`, auto, dontAsk), for built-in tools, sub-agents and other servers' MCP tools.
+- **Enforcement is by hooks, not by removed tools.** A plugin cannot remove built-in tools. A PreToolUse hook on every tool allows only Read, Glob, Grep, Skill (leetcode-learn's own skills only), ToolSearch and the plugin's own tutor tools while the session is in learn mode. Read, Glob and Grep reach only the learner home's `workspace/` and files or folders the learner named in their own messages of this conversation (never the rest of the learner home, the plugin's catalog, or the learner's other projects). A read that certainly stays inside `workspace/` gets an explicit allow, because Claude Code would otherwise ask the learner about a file outside the session's folders. A test on Claude Code 2.1.333 (2026-12-07) showed the deny holding in every permission mode (manual, acceptEdits, bypassPermissions with `--dangerously-skip-permissions`, auto, dontAsk), for built-in tools, sub-agents and other servers' MCP tools.
 - **A launch bound to the session.** The UserPromptSubmit hook sees the learner's own typed command, so the model cannot switch the mode. Start creates an `in_session` launch bound to the hook's session id (INV-21 now accepts either `LEARN_LAUNCH_ID` or this binding); stop, and SessionEnd, close it and finalize the session. Start is refused once Claude has replied in the session, so earlier context cannot carry answers in, and refused when the plugin is not configured.
-- **The tutor starts with every session** (plugin `.mcp.json`) and is inert until a learner home exists; it resolves each call's launch from the attestation the PreToolUse hook injects, and refuses calls without one. The LeetCode cookie comes from the plugin's secure option (or the OS keychain) and reaches only the upstream process.
+- **The tutor starts with every session** (plugin `.mcp.json`) and is inert until a learner home exists; it resolves each call's launch from the attestation the PreToolUse hook injects, and refuses calls without one. The LeetCode cookie comes from the system's credential store (or, when nothing is saved there, the plugin's option) and reaches only the upstream process.
 - **Weaker than the isolated tier, and recorded as such.** The learner's own settings, CLAUDE.md, memory files, MCP servers and other plugins still load; the isolation below removes what can be removed per conversation and audits the rest. Episodes carry `launch_mode = 'in_session'`, and the report and the map keep that evidence apart from isolated evidence. `learnctl study` stays as the strict mode.
 
 ##### Isolation from other extensions, per conversation
@@ -759,7 +821,7 @@ v1 ships on Claude Code only. This table is kept for the deferred Codex port.
 | Invariant | Claude Code | Codex |
 |---|---|---|
 | Upstream solution and submit tools unreachable | HARD (proxy, `--strict-mcp-config`, fail-closed hook) | HARD (proxy, profile disables other servers) |
-| Reveal only after a failure or the time box, on a learner request | HARD (tutor guard + hook-written token) | HARD if hooks are trusted; otherwise reveal is **refused** (fail-safe, not bypassable) |
+| Reveal only after a plan, on a quoted learner request, confirmed by the learner | HARD (tutor guard on the quote, host confirmation); whether the sentence is a request is SOFT | HARD if hooks are trusted; otherwise reveal is **refused** (fail-safe, not bypassable) |
 | Commitment before hints, submit or reveal; plan text is the learner's | HARD | HARD with trusted hooks; otherwise `unattested` |
 | Hint ladder: one rung, learner-initiated, preconditions | HARD | HARD with trusted hooks; otherwise refused |
 | Hint *content* stays within its rung | AUDITED | AUDITED |
@@ -784,7 +846,7 @@ Net loss on Codex: no display masking or compaction steering; hint, reveal and c
 3. After the probe, `start_episode(planned_item_id=A)` returns the sanitized statement, the workspace path and the time box. The mode (retrieval) and format (solve) come from the plan.
 4. The model asks for a plan and a confidence. The learner types them. H2 stores `learner_message`. `record(plan, text, 0.7)` verifies the text against it, and the phase moves to ATTEMPTING.
 5. The learner codes in their editor. "Run it" → `run` reads the file → `run_result`.
-6. The learner types "hint". H2 writes `hint_requested`. The model asks what they tried. `request_hint(tried=…)` checks the token and the preconditions and returns rung 1 → `hint_given(1)`.
+6. The learner asks for a hint, in any words. H2 stores the message. The model calls `request_hint(asked=…)` with that sentence; the tutor checks the quote and returns rung 1 → `hint_given(1)`.
 7. "Submit" → host confirmation → `submit` reads the file and snapshots provenance → "Wrong Answer, 41/58 passed" → FAILURE_ANALYSIS. The failing input is withheld.
 8. The model asks the learner to predict the cause. The learner types "probably duplicates". `record(failure_prediction, …)` returns the failing input, expected and actual output. The learner traces their code on it, and resubmit is now allowed.
 9. AC → CONSOLIDATING. Self-explanation and complexity → `record(self_explanation, …)`. `close_episode(ac)` computes provenance `hinted:1`: x = 0.75 − 0.1 = 0.65, next re-test ×1.2. Hinted solves are never gate evidence, and in retrieval mode this one counts as a **lapse**. If the skill was `retained` it drops to `learned`, and `fragile` is set until two timed independent solves clear it. The learner sees those numbers, not a narrated verdict.
@@ -814,7 +876,7 @@ Every component must say what it does that a simpler design cannot, and how we w
 | Upstream LeetCode MCP (pinned, vendored) | 1, 2 | hidden-test ground truth; the learner's history for cold start and exclusion of previously seen items | local tests on examples only: no hidden tests, so weak evidence | none; core |
 | `tutor` proxy | 1, 2 | guards, sanitization, attribution and provenance in one place; reads the learner's file verbatim; keeps the upstream solution tools and the `solution://`/`problem://` resources out of the agent's reach | sidecar + hooks: hooks cannot filter MCP resources, so `solution://`/`problem://` stay reachable, and every guard would depend on a hook having run | ablations C−G / C−Sz show no CVR or label-leak difference |
 | `record` with verbatim matching | 1 | plans, predictions and explanations count only if the learner typed them | the model passes text it wrote (the LearnHarness/leetcode-coach pattern) | no difference in V2 (prediction before reveal) without it |
-| `request_hint` / `reveal` with learner-intent tokens | 1 | the model cannot escalate hints or reveal on its own | a call-count ladder (interactive-leetcode-mcp: four calls unlock the solution) | no V1/V3 difference without tokens |
+| `request_hint` / `reveal` with a quoted learner request | 1 | the model cannot escalate hints or reveal on its own | a call-count ladder (interactive-leetcode-mcp: four calls unlock the solution) | no V1/V3 difference without the quote check |
 | `note_hypothesis` | 2 | lets the model's diagnoses steer probes without touching mastery | model-written labels (constraint-2 failure), or no diagnoses at all (no targeted probes) | hypothesis-driven probes show no higher yield than random probes |
 | Skills (6 learner-facing) | – (SOFT) | progressive disclosure: only the active phase's protocol is in context; separately rewritable; **the same text is arm B's prompt** | one big prompt: always fully loaded, and self-update can't target one phase | merge them if a single-file form gives equal Tier 0 fidelity |
 | H1 `SessionStart` injection | 3 | the due queue and open-episode state arrive deterministically, also after compaction or resume | the model reads a notes file when it remembers to (arm B) | C−Sch ablation shows no due-review-completion difference |
@@ -823,7 +885,7 @@ Every component must say what it does that a simpler design cannot, and how we w
 | H3b attestation | 2 | makes missing hooks *detectable*; unattested evidence never satisfies a gate | trusting that hooks ran: a crashed hook, or the plugin loaded without its hooks, would silently inflate mastery | none; it is what keeps fail-open hooks safe |
 | Capability removal (tool allowlist; read-only sandbox) | 1, 2 | authorship and evidence-store integrity without depending on hooks; removes the shell, sub-agent and web channels | write gates in hooks (the red team showed the agent's shell bypassed them) | none; the evidence claims rest on it |
 | H6 `Stop` leak audit | 2 | **the only mechanism that keeps prose leaks out of mastery** | none: arm B cannot know its own leaks | C−Au shows no false-`independent` difference |
-| H6b async model judge (optional) | 2 | catches prose walk-throughs the deterministic features miss | deterministic only | the deterministic pass alone meets recall ≥ 0.95 on the labelled set |
+| H6b async model judge (on; can be turned off) | 2 | catches prose walk-throughs the deterministic features miss | deterministic only | the deterministic pass alone meets recall ≥ 0.95 on the labelled set |
 | H7 display masking (optional, off) | 1 | the only way to keep leaked *code* off the learner's screen, so the attempt survives | none | latency over budget, unsupported in the desktop app, or no exposure difference |
 | H8 `PreCompact` steering | 1 | stops compaction from carrying leaked code forward | none | no leak recurrence after compaction without it |
 | H9 `SessionEnd` + idempotent `finalize` | 2, 3 | episodes are closed and scheduled even after crashes (three paths) | the model calls `close_episode`, which is missed on abrupt exits | none; correctness |
@@ -1028,7 +1090,7 @@ Exploratory:
 - model or agent drift: full IDs pinned, request-level model audit;
 - experimenter degrees of freedom: blind analysis with scrambled labels, code frozen and tested on synthetic data.
 
-The optional model judge (H6b) is off in the trial. If it is ever turned on, it runs on the same base model and its tokens count as harness overhead.
+The model judge (H6b) is on unless `config.json` sets `leak_judge: false`. It runs on Haiku, whatever model the tutor uses, and its tokens count as harness overhead. A trial must fix in its pre-registration whether the judge is on. Without it the leak audit misses its recall target (IMPLEMENTATION §1).
 
 ---
 
@@ -1121,11 +1183,12 @@ Collected from all six papers. Each is something to test before relying on it, n
 **Citations.** The shared web-search budget ran out during the mastery-model and evaluation workstreams. About 20 classic references are marked `[UNVERIFIED]` in those papers, meaning their bibliographic details were written from memory: BKT, PFA, DKT, half-life regression, the FSRS paper, Rohrer & Taylor, Brunmair & Richter, Dunlosky & Rawson, Koriat & Bjork, Chi/Feltovich/Glaser, Tatsuoka and others. They are standard works, but check volumes, pages and effect sizes before publishing anything that quotes them.
 
 **Residual risks the red-team review left open** (accepted and stated, not fixed):
-- **Cross-session messages** can still fire `UserPromptSubmit` in a Claude Code learner session, and so could forge an intent token. Hooks have no origin field. Keep learner sessions out of multi-session setups until one exists.
+- **Cross-session messages** can still fire `UserPromptSubmit` in a Claude Code learner session, and so could forge a request. Hooks have no origin field. Keep learner sessions out of multi-session setups until one exists.
 - **A learner can paste model-written text** as their own plan or prediction, and the verbatim match accepts it. The leak audit covered that text when the model wrote it.
 - **AI completion inside the learner's own editor** (an IDE assistant) is invisible to the design. The study disables it; the product can only ask.
 - **On the deferred Codex port, the read-only shell could still read same-user process state**, which exposes the cookie on Linux. Evidence is unaffected; account misuse is possible and `doctor` flags it.
 - **Transfer-reserve pools are small** (≥ 3 audited items per skill). Heavy users exhaust them, and transfer probes then stop rather than reuse items.
+- **A solution given in pieces over several messages** is not caught, and the solve is stored as solved alone (§3.4.1).
 - **The provenance gates are one keystroke deep** (INV-05, -07, -08). They price help into provenance; they do not force effort.
 
 **Security finding in this environment.** Both LeetCode MCP servers configured here (Claude Code user config and `~/.codex/config.toml`) hold a literal `LEETCODE_SESSION` cookie in plaintext. Anyone who can read those files can act as the account. The design's `learnctl auth set` moves the cookie into the OS keychain. Until then, consider rotating the cookie (log out and back in on leetcode.com) after moving it.
@@ -1161,7 +1224,7 @@ An independent reviewer read this spec and the skeleton without the workstreams'
 | The schema was out of sync | Regenerated: phases, reasons, intent tokens, the v1 schedule table, attestation and fingerprint tables; recall answers and imported history made non-evidence |
 | Diagnostic evidence ambiguous; imported history moved θ; self-update scored by its own target detector; probes revealed their candidate set; θ below the difficulty-noise floor | Diagnostic ACs admitted as evidence; history = exposure exclusion + θ prior only; held-out labeler scores self-update; mode looked up server-side and ≥ 3 eligible skills required; θ in shadow mode |
 | Tier 0 GO near-tautological; B's handicaps unfair; Tier 1c SUTVA; Codex config global; ToS, contest and privacy gaps | GO on AUDITED codes only; B gets timestamps and V2 counts prose only; equal per-pattern minutes; per-launch `CODEX_HOME`; a protected contest rule in the skills; no background LeetCode calls; retention limits on stored text |
-| Minor: one-keystroke gates; literal `$LEARN_HOME` in rules; judge on by default; walkthrough errors; counting claims; unpriced fixed costs; stale names in research papers | Renamed provenance gates, plus a non-trivial failed submit for reveal; absolute paths materialized; H6b moved to an optional file; walkthrough fixed; counts per model; fixed costs reported; erratum notes added to the research papers |
+| Minor: one-keystroke gates; literal `$LEARN_HOME` in rules; judge on by default; walkthrough errors; counting claims; unpriced fixed costs; stale names in research papers | Renamed provenance gates, plus a non-trivial failed submit for reveal; absolute paths materialized; H6b moved to an optional file (since then it is on again unless turned off, because the rules alone miss the recall target: IMPLEMENTATION §1); walkthrough fixed; counts per model; fixed costs reported; erratum notes added to the research papers |
 
 ### 7.3 Revisions after the knowledge-base extension
 
@@ -1169,7 +1232,7 @@ An independent reviewer read this spec and the skeleton without the workstreams'
 |---|---|
 | The user scoped v1 to Claude Code | Codex files moved to `skeleton/deferred/codex/`; host tables marked as describing the deferred port; INV-21 (inert outside `learnctl`) added |
 | The user asked for a per-learner knowledge graph, LearnHarness-style, or a better design | [KNOWLEDGE.md](KNOWLEDGE.md): a curated domain graph of eight knowledge kinds; alternative approaches with code attribution; code-graded checks (badges); a personal map computed from evidence; closed-book learner links; recall-first map review. Arm B gets the same files; whether it also keeps a map is pre-registered from its own fidelity and cost |
-| Prior art: decision edges must earn their place (08 §9) | Only hard prerequisites (≤ 20; the 12 skill edges live until the catalog audit) are read by code in v1. Encompassing credit was cut after the second review. No other edge type changes state |
+| Prior art: decision edges must earn their place (08 §9) | Only hard prerequisites (≤ 20; the 12 curriculum-sourced skill edges are live, model-proposed edges stay inert until a review covers them) are read by code in v1. Encompassing credit was cut after the second review. No other edge type changes state |
 | Defect found while designing attribution | A brute-force AC on an item no longer credits the item's labelled skill. Credit follows the approach attributed from the learner's plan and the file's code features |
 | Second red-team review (research/10: 5 critical, 16 major, 11 minor) | All addressed (KNOWLEDGE.md §15). Main changes: attribution from code alone, with no credit on `UNKNOWN`; no submits after AC, and the contrast never reveals the faster approach; map refused before probes; INV-12 gates for every laddered node, and checks give badges only; statement-classify and cost checks, placement inference, encompassing credit and the status line cut from v1; audit gates on the catalog; INV-21 bound to an open launch |
 | Evidence: links help through retrieval, not through the map (09 §2.1) | Links are asked closed-book, replacing the old cue question, so consolidation is not longer. The map is shown only after a recall-first self-assessment, and it is an ablation in Tier 1 |

@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { sandbox, initHome } from './helpers.js';
 import { makeCtx } from '../../dist/lib/session.js';
 import { appendEvent, SRC } from '../../dist/lib/events.js';
+import { findPython } from '../../dist/lib/attribution.js';
 
 const q = (home, sql, ...p) => {
   const db = new DatabaseSync(path.join(home, 'state.db'), { readOnly: true });
@@ -143,7 +144,8 @@ test('doctor runs offline with no keychain cookie: WARN, not crash; reports othe
     assert.match(line('cookie'), /^WARN/);
     assert.match(line('integrity'), /^PASS .*ok/);
     assert.match(line('replay'), /^PASS/);
-    assert.match(line('catalog'), /^WARN .*NOT audited/);
+    assert.match(line('catalog'), /^PASS .*reviewed cores: arrays-strings/);
+    assert.equal(line('core'), '', 'no core chosen yet: no core line');
     assert.match(line('skills'), /^PASS/);
     assert.match(line('upstream'), /^PASS/);
     assert.match(line('hooks'), /^PASS/);
@@ -189,16 +191,19 @@ test('doctor python line: the extractor interpreter is PASS at 3.10+, WARN when 
       return p;
     };
     const line = (r) => r.out.split('\n').find((l) => l.includes(' python: ')) || '';
-    const newer = fake('py312', '3.12.4');
+    const windows = process.platform === 'win32'; // no scripts to stand in for Python there: the real one
+    const newer = windows ? findPython() : fake('py312', '3.12.4');
     let r = sb.run(['doctor'], { LEARNCTL_PYTHON: newer });
     assert.match(line(r), /^PASS  python: /);
-    assert.ok(line(r).includes(`${newer} 3.12.4`), line(r));
+    assert.ok(line(r).includes(`${newer} 3.1${windows ? '' : '2.4'}`), line(r));
     assert.match(line(r), /LEARNCTL_PYTHON/);
 
-    const older = fake('py39', '3.9.6');
-    r = sb.run(['doctor'], { LEARNCTL_PYTHON: older });
-    assert.equal(r.code, 0, 'a WARN does not fail doctor');
-    assert.match(line(r), /^WARN  python: .*3\.9\.6.*older than 3\.10.*UNKNOWN.*LEARNCTL_PYTHON/);
+    if (!windows) {
+      const older = fake('py39', '3.9.6');
+      r = sb.run(['doctor'], { LEARNCTL_PYTHON: older });
+      assert.equal(r.code, 0, 'a WARN does not fail doctor');
+      assert.match(line(r), /^WARN  python: .*3\.9\.6.*older than 3\.10.*UNKNOWN.*LEARNCTL_PYTHON/);
+    }
 
     r = sb.run(['doctor'], { LEARNCTL_PYTHON: path.join(sb.dir, 'no-such-python') });
     assert.equal(r.code, 1);

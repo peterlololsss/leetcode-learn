@@ -42,11 +42,14 @@ test('acquisition: commitment gate, entry scaffold, failure analysis, AC, consol
     r = await commit(s, id);
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.phase, 'ATTEMPTING');
+    assert.equal(r.entry_scaffold, undefined, 'the opening help waits until they ask');
+
+    r = await s.call('request_hint', { episode_id: id, asked: 'give me a hint' });
+    assert.equal(r.code, 'no_learner_request', 'no hint without the learner asking (INV-05)');
+    s.say('give me a hint');
+    r = await s.call('request_hint', { episode_id: id, asked: 'give me a hint' });
     assert.equal(r.entry_scaffold.rung, 4);
     assert.ok(Array.isArray(r.entry_scaffold.worked_examples));
-
-    r = await s.call('request_hint', { episode_id: id, tried: 'a loop' });
-    assert.equal(r.code, 'no_learner_request', 'no hint without the learner asking (INV-05)');
 
     s.write(id, BRUTE_TWO_SUM + '# verdict: WA 3/10\n');
     r = await s.call('submit', { episode_id: id });
@@ -108,7 +111,7 @@ test('placement then acquisition: two independent attributed solves make hashing
     assert.equal(started.mode, 'diagnostic');
     assert.notEqual(started.title, entry.slug, 'diagnostics hide the title');
     const id = started.episode_id;
-    const h = await s.call('request_hint', { episode_id: id, tried: 'x' });
+    const h = await s.call('request_hint', { episode_id: id, asked: 'x' });
     assert.equal(h.code, 'diagnostic', 'diagnostics give no hints beyond L0 (INV-19)');
     await commit(s, id, 'remember values in a dictionary as I scan');
     assert.ok(HASHING_SOLUTIONS[entry.slug], 'diagnostic item ' + entry.slug);
@@ -194,30 +197,27 @@ test('a TLE with the slow approach then an AC with the fast one is optimize evid
     assert.equal(r.verdict, 'AC');
     r = await s.call('close_episode', { episode_id: id, reason: 'ac' });
     assert.equal(s.ep(id).approach_id, 'window');
-    // e0 = 4 here (unseen skill), so the AC is hinted and gives no optimize credit; the evidence row requires independence.
+    // Opening help was ready here (unseen skill) but never asked for, so this is their own solve and earns the credit.
+    assert.equal(r.provenance, 'independent');
     const xf = s.db.prepare("SELECT kind FROM node_evidence WHERE episode_id = ? AND kc_id = 'xf.nested-scan-to-window'").all(id).map((x) => x.kind);
-    assert.ok(xf.includes('touch') || xf.length === 0);
-    assert.ok(!xf.includes('optimize'), 'a scaffolded solve earns no optimize evidence');
+    assert.ok(xf.includes('optimize'), JSON.stringify(xf));
   } finally { s.cleanup(); }
 });
 
-test('reveal needs the learner request, a failed real submit or the time box, and makes the attempt assisted', async () => {
+test('reveal needs a plan and the learner request, nothing else, and makes the attempt assisted', async () => {
   const s = setup();
   try {
     s.say('two-sum please');
     let r = await s.call('start_episode', { item: 'two-sum' });
     const id = r.episode_id;
-    await commit(s, id);
-    r = await s.call('reveal', { episode_id: id });
-    assert.equal(r.code, 'no_learner_request');
     s.say('I give up, show me the solution');
-    r = await s.call('reveal', { episode_id: id });
-    assert.equal(r.code, 'not_unlocked', 'no reveal before a failed submit or the time box (INV-07)');
+    r = await s.call('reveal', { episode_id: id, asked: 'I give up, show me the solution' });
+    assert.equal(r.code, 'phase', 'no reveal before a plan (INV-01)');
+    await commit(s, id);
+    r = await s.call('reveal', { episode_id: id, asked: 'show it to me' });
+    assert.equal(r.code, 'no_learner_request', 'the quote must be the learner\'s (INV-07)');
+    r = await s.call('reveal', { episode_id: id, asked: 'I give up, show me the solution' });
     assert.equal(s.lastDecision, 'ask');
-    s.write(id, BRUTE_TWO_SUM + '# verdict: WA 2/10\n');
-    await s.call('submit', { episode_id: id });
-    s.say('ok show me the solution now');
-    r = await s.call('reveal', { episode_id: id });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.phase, 'REVEALED');
     s.say('The key idea is to look up the complement in a map');
@@ -272,7 +272,7 @@ test('the clock abandons an idle episode at 2τ, and a parked problem needs the 
     s.say('two-sum');
     let r = await s.call('start_episode', { item: 'two-sum' });
     const id = r.episode_id;
-    r = await s.call('close_episode', { episode_id: id, reason: 'parked' });
+    r = await s.call('close_episode', { episode_id: id, reason: 'parked', asked: 'I want to stop' });
     assert.equal(r.code, 'no_learner_request');
     s.advance(3 * 60 * MIN);
     r = await s.call('session_plan', {});

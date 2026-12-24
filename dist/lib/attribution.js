@@ -51,6 +51,8 @@ const FALLBACK_VERSION = 'py-ast-8';
 export const PYTHON_CANDIDATES = Object.freeze(['python3.14', 'python3.13', 'python3.12', 'python3.11', 'python3.10']);
 /** Searched after PATH: Homebrew on Apple silicon and on Intel. */
 export const PYTHON_EXTRA_DIRS = Object.freeze(['/opt/homebrew/bin', '/usr/local/bin']);
+/** On Windows interpreters carry no version in their name; `py` is the launcher that picks the newest Python 3. */
+export const PYTHON_WINDOWS = Object.freeze(['python.exe', 'python3.exe', 'py.exe']);
 
 function isExecutableFile(p) {
   try {
@@ -65,15 +67,18 @@ function isExecutableFile(p) {
 /**
  * The interpreter the extractor runs under: LEARNCTL_PYTHON if set; else the first of python3.14 … python3.10
  * found on PATH or in /opt/homebrew/bin, /usr/local/bin (as an absolute path); else the bare `python3`.
+ * On Windows: the first of PYTHON_WINDOWS on PATH, without the WindowsApps folder, whose `python` may only open the Store.
  * @param {Record<string, string|undefined>} [env]
- * @param {{extraDirs?: readonly string[]}} [opts]
+ * @param {{extraDirs?: readonly string[], platform?: string}} [opts]
  * @returns {string}
  */
-export function findPython(env = process.env, { extraDirs = PYTHON_EXTRA_DIRS } = {}) {
+export function findPython(env = process.env, { extraDirs = PYTHON_EXTRA_DIRS, platform = process.platform } = {}) {
   if (env.LEARNCTL_PYTHON) return env.LEARNCTL_PYTHON;
   const dirs = [...new Set([...(env.PATH ?? '').split(path.delimiter).filter((d) => path.isAbsolute(d)), ...extraDirs])];
-  for (const name of PYTHON_CANDIDATES) {
+  const windows = platform === 'win32';
+  for (const name of windows ? PYTHON_WINDOWS : PYTHON_CANDIDATES) {
     for (const d of dirs) {
+      if (windows && /[\\/]WindowsApps[\\/]?$/i.test(d)) continue;
       const p = path.join(d, name);
       if (isExecutableFile(p)) return p;
     }
@@ -177,10 +182,6 @@ function intersect(lists) {
   return first.filter((id) => rest.every((l) => l.includes(id))).sort();
 }
 
-function failsJudge(passes) {
-  return passes === false || passes === 'false';
-}
-
 function signatureMatches(signature, features) {
   const { req, excl } = parseSignature(signature);
   return req.length > 0 && req.every((f) => hasFeature(features, f)) && !excl.some((f) => hasFeature(features, f));
@@ -195,36 +196,25 @@ function signatureMatches(signature, features) {
  *   intersection           several non-weak matches: the intersection of their cores; a skill only if shared
  *   weak                   only weak matches: approach_id names the weak match ('AMBIGUOUS' if several) and
  *                          matched lists them, so it can serve as a TLE's slower from-approach; it credits
- *                          only what no match would (nothing, or the audited-complete fallback below) and
- *                          is never a transform's to-approach
- *   complete_intersection  no match on an audited, complete item: intersection over passing approaches
- *   unknown                no match otherwise: nothing
+ *                          nothing and is never a transform's to-approach
+ *   unknown                no match: nothing
  * @param {{features: Record<string, 0|1|boolean> | string[] | Set<string>,
  *          approaches: {approach_id: string, signature: string[], passes: 'true'|'false'|'unknown'|boolean,
- *                       skill_id: string|null, core_laddered: string[]}[],
- *          item: {audited: boolean, approaches_complete: boolean}}} input
+ *                       skill_id: string|null, core_laddered: string[]}[]}} input
  * @returns {{approach_id: string, matched: string[], credited_nodes: string[], credited_skill: string|null,
- *            rule: 'single'|'intersection'|'weak'|'unknown'|'complete_intersection'}}
+ *            rule: 'single'|'intersection'|'weak'|'unknown'}}
  */
-export function attribute({ features, approaches, item }) {
+export function attribute({ features, approaches }) {
   const aps = Array.isArray(approaches) ? approaches : [];
   const matchedAll = aps.filter((a) => Array.isArray(a.signature) && signatureMatches(a.signature, features));
   const weak = matchedAll.filter((a) => isWeakSignature(a.signature));
   const sigOk = matchedAll.filter((a) => !isWeakSignature(a.signature));
-  const complete = Boolean(item && item.audited && item.approaches_complete);
-  const completeCredit = () => {
-    const pool = aps.filter((a) => !failsJudge(a.passes));
-    // Same rule as several matches: a skill only if every approach in the pool credits it.
-    const skills = new Set(pool.map((a) => a.skill_id ?? null));
-    return { nodes: intersect(pool.map((a) => a.core_laddered)), skill: pool.length && skills.size === 1 ? [...skills][0] : null };
-  };
   if (sigOk.length === 0 && weak.length > 0) {
-    const c = complete ? completeCredit() : { nodes: [], skill: null };
     return {
       approach_id: weak.length === 1 ? weak[0].approach_id : 'AMBIGUOUS',
       matched: weak.map((a) => a.approach_id),
-      credited_nodes: c.nodes,
-      credited_skill: c.skill,
+      credited_nodes: [],
+      credited_skill: null,
       rule: 'weak',
     };
   }
@@ -248,10 +238,6 @@ export function attribute({ features, approaches, item }) {
       credited_skill: skills.size === 1 ? skill : null,
       rule: 'intersection',
     };
-  }
-  if (complete) {
-    const c = completeCredit();
-    return { approach_id: 'UNKNOWN', matched: [], credited_nodes: c.nodes, credited_skill: c.skill, rule: 'complete_intersection' };
   }
   return { approach_id: 'UNKNOWN', matched: [], credited_nodes: [], credited_skill: null, rule: 'unknown' };
 }

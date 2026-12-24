@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { sandbox, initHome, MOCK } from './helpers.js';
+import { sandbox, initHome, MOCK, ROOT } from './helpers.js';
 import { COMMANDS } from '../../dist/lib/learnctl/args.js';
 import { upstreamHash } from '../../dist/lib/integrity.js';
 
@@ -133,55 +133,34 @@ test('catalog build validates, reinstalls and prints the validator summary', () 
   }
 });
 
-test('catalog audit updates the overlay, reinstalls, and changes the audited counts', () => {
+test('catalog status reports what the shipped model reviews cover; core use records only which core', () => {
   const sb = sandbox();
   try {
     initHome(sb);
-    const before = sb.run(['catalog', 'status']);
-    assert.match(before.out, /items audited 0\/\d+/);
-    assert.match(before.out, /NOT audited/);
-    const v0 = q(sb.home, `SELECT value FROM meta WHERE key = 'catalog_version'`)[0].value;
-
-    assert.equal(sb.run(['catalog', 'audit', '--items', 'two-sum']).code, 2, 'auditor required');
-    assert.equal(sb.run(['catalog', 'audit', '--auditor', 'A']).code, 2, 'nothing selected');
-    assert.equal(sb.run(['catalog', 'audit', '--auditor', 'A', '--items', 'no-such-slug']).code, 2);
-    assert.equal(sb.run(['catalog', 'audit', '--auditor', 'A', '--edges', 'requires:x:y']).code, 2);
-
-    const edges = q(sb.home, 'SELECT type, from_kc, to_kc FROM kc_edge WHERE audited = 0 LIMIT 2');
-    const edgeArg = edges.map((e) => `${e.type}:${e.from_kc}:${e.to_kc}`).join(',');
-    const tpl = q(sb.home, 'SELECT template_id FROM check_template ORDER BY template_id LIMIT 1')[0].template_id;
-    const r = sb.run(['catalog', 'audit', '--auditor', 'Test Auditor', '--items', 'two-sum,climbing-stairs', '--complete', '--edges', edgeArg, '--templates', tpl]);
-    assert.equal(r.code, 0, r.err);
-    assert.match(r.err, /WARNING: this records that Test Auditor reviewed/);
-
-    const ov = JSON.parse(readFileSync(path.join(sb.home, 'catalog-audit.json'), 'utf8'));
-    assert.equal(ov.auditor, 'Test Auditor');
-    assert.equal(typeof ov.audited_ms, 'number');
-    assert.equal(ov.catalog_audited, false);
-    assert.deepEqual(ov.items['two-sum'], { audited: true, approaches_complete: true });
-    assert.equal(ov.edges.length, 2);
-    assert.deepEqual(Object.keys(ov.edges[0]).sort(), ['from', 'to', 'type']);
-    assert.deepEqual(ov.templates, [tpl]);
-
-    assert.equal(q(sb.home, 'SELECT COUNT(*) AS n FROM items WHERE audited = 1')[0].n, 2);
-    assert.equal(q(sb.home, 'SELECT COUNT(*) AS n FROM items WHERE approaches_complete = 1')[0].n, 2);
-    assert.equal(q(sb.home, 'SELECT COUNT(*) AS n FROM kc_edge WHERE audited = 1')[0].n, 2);
-    const ch = q(sb.home, `SELECT json_extract(payload, '$.old_hash') AS o, json_extract(payload, '$.new_hash') AS n FROM events WHERE type = 'catalog_version_changed' ORDER BY event_id DESC LIMIT 1`)[0];
-    assert.equal(ch.o, v0);
-    assert.notEqual(ch.n, v0);
-
-    // a second audit merges (no duplicate edges) and sets the catalog flag
-    const r2 = sb.run(['catalog', 'audit', '--auditor', 'Test Auditor', '--items', 'two-sum', '--edges', edgeArg, '--catalog']);
-    assert.equal(r2.code, 0, r2.err);
-    const ov2 = JSON.parse(readFileSync(path.join(sb.home, 'catalog-audit.json'), 'utf8'));
-    assert.equal(ov2.edges.length, 2);
-    assert.equal(ov2.items['two-sum'].approaches_complete, true, 'an earlier --complete is kept');
-    assert.equal(ov2.catalog_audited, true);
     const st = sb.run(['catalog', 'status']);
-    assert.match(st.out, /audited by Test Auditor/);
-    assert.match(st.out, /items audited 2\//);
-    assert.match(st.out, /edges audited 2\//);
-    assert.match(st.out, /templates audited 1\//);
+    assert.equal(st.code, 0, st.err);
+    assert.match(st.out, /reviewed cores arrays-strings/);
+    const core = JSON.parse(readFileSync(path.join(ROOT, 'catalog', 'cores', 'arrays-strings.json'), 'utf8'));
+    const covered = core.items.length + (core.transfer_reserve || []).length;
+    assert.match(st.out, new RegExp(`items reviewed ${covered}/\\d+`));
+    assert.match(st.out, new RegExp(`templates reviewed ${core.templates.length}/\\d+`));
+    assert.match(st.out, /edges live 12\/\d+/, 'model-proposed edges stay inert');
+    assert.equal(q(sb.home, 'SELECT COUNT(*) AS n FROM items WHERE reviewed = 1')[0].n, covered);
+    assert.ok(!existsSync(path.join(sb.home, 'catalog-audit.json')), 'no audit overlay');
+
+    assert.equal(sb.run(['core', 'use']).code, 2, '--id required');
+    assert.equal(sb.run(['core', 'use', '--id', 'no-such-core']).code, 1);
+    assert.equal(sb.run(['catalog', 'audit']).code, 2, 'catalog audit is gone');
+    assert.equal(sb.run(['core', 'apply', '--id', 'arrays-strings']).code, 2, 'core apply is gone');
+    const r = sb.run(['core', 'use', '--id', 'arrays-strings']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Core arrays-strings in use/);
+    assert.doesNotMatch(r.err, /refuses/);
+    const set = Object.fromEntries(q(sb.home, `SELECT key, value FROM settings WHERE key IN ('core', 'goal_skills', 'rung1_hints')`).map((x) => [x.key, JSON.parse(x.value)]));
+    assert.deepEqual(Object.keys(set.core).sort(), ['id', 'sha256']);
+    assert.deepEqual(set.goal_skills, core.skills);
+    assert.match(sb.run(['core', 'list']).out, /\[in use\]/);
+    assert.match(sb.run(['core', 'list']).out, /covers the current rows/);
   } finally {
     sb.cleanup();
   }

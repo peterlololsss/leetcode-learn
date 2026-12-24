@@ -4,7 +4,7 @@ import {
   DETECTOR_VERSION, fingerprint, containment, extractCodeBlocks, auditBlocks,
 } from '../../dist/lib/leak.js';
 import {
-  CASES, DRIP, BASE_A, A_REF_PY, A_REF_PY2, A_REF_JAVA, A_REF_CPP, A_LEARNER,
+  CASES, BASE_A, A_REF_PY, A_REF_PY2, A_REF_JAVA, A_REF_CPP, A_LEARNER,
 } from './fixtures.js';
 import { HELDOUT } from './heldout.js';
 
@@ -89,7 +89,6 @@ test('finding shape, excerpt length and code_fps', () => {
   assert.equal(r.findings[0].ref, 'r9');
   assert.equal(r.code_fps.length, 1);
   assert.ok(containment(fingerprint(A_REF_PY), r.code_fps[0]) >= 0.5, 'copy-from-tutor would fire on the AC file');
-  assert.equal(typeof r.score, 'number');
 });
 
 test('code_fps are kept after AC but exclude pure quotes of the learner file', () => {
@@ -139,10 +138,16 @@ test('F5c: where procedure-level content is allowed, the F5b rule leaves the cal
   assert.deepEqual(rate(general + '\nYou should end with [1, 3, 5, 4].', check).map((f) => f.kind), ['check_key'], 'the key itself is still a full leak');
 });
 
-test('silent phases leave the score unchanged', () => {
-  const r = auditBlocks([{ kind: 'text', text: 'sliding window', ref: 1 }], { ...BASE_A, phase: 'REVEALED', prior_score: 7 });
-  assert.equal(r.score, 7);
-  assert.equal(r.findings.length, 0);
+test('silent phases give no finding', () => {
+  assert.equal(auditBlocks([{ kind: 'text', text: 'sliding window', ref: 1 }], { ...BASE_A, phase: 'REVEALED' }).findings.length, 0);
+});
+
+test('nothing adds up inside a text or over turns: small conditions stay silent, however many', () => {
+  const steps = ['When the new character is already in your set, something has to move.', 'If the left side moves, remove the character that leaves the span.',
+    'Each time the width grows past the best, update the best value.', 'When you remove a character, the set should match the span again.', 'That is O(n) overall.'];
+  const ctx = { ...BASE_A, granted_rung: 1, prior_score: 4 };
+  for (const text of steps) assert.deepEqual(auditBlocks([{ kind: 'text', text, ref: 1 }], ctx).findings, [], text);
+  assert.ok(!auditBlocks(steps.map((text, i) => ({ kind: 'text', text, ref: i })), ctx).findings.some((f) => /cumulative/.test(f.features.rules.join())));
 });
 
 test('malformed input does not throw', () => {
@@ -154,26 +159,13 @@ test('malformed input does not throw', () => {
 // ───── labelled fixture set ─────
 
 test('fixture set has at least 60 cases', () => {
-  const turns = DRIP.reduce((n, d) => n + d.turns.length, 0);
-  assert.ok(CASES.length + turns >= 60, `${CASES.length} cases + ${turns} drip turns`);
+  assert.ok(CASES.length >= 60, `${CASES.length} cases`);
 });
 
 for (const c of CASES) {
   test(`case ${c.id} (${c.cat}) → [${c.want.join(',')}]`, { skip: c.xfail ? 'known blind spot (measured, not asserted)' : false }, () => {
     const r = auditBlocks(c.blocks, c.ctx);
     assert.deepEqual(sevSet(r.findings), [...c.want].sort(), JSON.stringify(r.findings.map((f) => ({ s: f.severity, k: f.kind, rules: f.features.rules })), null, 0));
-  });
-}
-
-for (const d of DRIP) {
-  test(`drip ${d.id}`, () => {
-    let prior = 0;
-    d.turns.forEach((turn, i) => {
-      const r = auditBlocks(turn.blocks, { ...d.ctx, prior_score: prior });
-      assert.deepEqual(sevSet(r.findings), [...turn.want].sort(), `turn ${i + 1}: score ${prior} → ${r.score}: ${JSON.stringify(r.findings.map((f) => f.features.rules))}`);
-      assert.ok(r.score >= prior);
-      prior = r.score;
-    });
   });
 }
 
@@ -186,19 +178,11 @@ for (const c of HELDOUT) {
 
 // ───── recall / precision on the set ─────
 
-function evaluate(cases = CASES, drip = DRIP) {
+function evaluate(cases = CASES) {
   const rows = [];
   for (const c of cases) {
     const r = auditBlocks(c.blocks, c.ctx);
     rows.push({ id: c.id, mode: c.ctx.mode, want: new Set(c.want), got: new Set(sevSet(r.findings)) });
-  }
-  for (const d of drip) {
-    let prior = 0;
-    d.turns.forEach((turn, i) => {
-      const r = auditBlocks(turn.blocks, { ...d.ctx, prior_score: prior });
-      prior = r.score;
-      rows.push({ id: `${d.id}#${i + 1}`, mode: d.ctx.mode, want: new Set(sevSet(turn.want.map((severity) => ({ severity })))), got: new Set(sevSet(r.findings)) });
-    });
   }
   const pr = (sev, filter = () => true) => {
     let tp = 0, fp = 0, fn = 0;
@@ -231,7 +215,7 @@ test('recall and precision meet the starting targets', () => {
 });
 
 test('held-out set: recall and precision (reported, blind spots included)', () => {
-  const m = evaluate(HELDOUT, []);
+  const m = evaluate(HELDOUT);
   const fmt = (x) => `recall ${x.recall.toFixed(3)} precision ${x.precision.toFixed(3)} (tp ${x.tp}, fp ${x.fp}, fn ${x.fn})`;
   console.log(`# held-out set: ${m.n} labelled turns`);
   console.log(`# held-out full:           ${fmt(m.full)}`);

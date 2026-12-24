@@ -2,11 +2,11 @@
 // and a study episode that climbs from rung 1 to the curated worked example at rung 4.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { readCore, catalogDb, validateCore, coreOverlay, coreSettings, corePacket } from '../../dist/lib/learnctl/core.js';
+import { readCore, catalogDb, validateCore, coreSettings, corePacket, loadCatalog } from '../../dist/lib/learnctl/core.js';
 import { trialReport, sampleTurns } from '../../dist/lib/learnctl/report.js';
-import { readCatalog, installCatalog, kcRow } from '../../dist/lib/catalog.js';
+import { installCatalog, kcRow } from '../../dist/lib/catalog.js';
 import { rebuild } from '../../dist/lib/projector.js';
 import { appendEvent, SRC } from '../../dist/lib/events.js';
 import { makeCtx } from '../../dist/lib/session.js';
@@ -49,70 +49,56 @@ test('validateCore names each problem in a broken core', () => {
   db.close();
 });
 
-test('the audit packet carries every curated example, rung-1 hint and template, and the attestation', () => {
+test('the review packet carries every curated example, rung-1 hint and template', () => {
   const { db, version } = catalogDb();
   const md = corePacket(db, REC, validateCore(db, REC.core), { catalogVersion: version, nowMs: T0 });
   const techs = new Set(REC.core.items.map((s) => validateCore(db, { ...REC.core, items: [s], transfer_reserve: [] }).rows[0].node.kc_id));
   for (const t of techs) for (const e of kcRow(db, t).content.worked_examples) assert.ok(md.includes(`#### ${e.id}: `), e.id);
   for (const h of Object.values(REC.core.rung1_hints)) assert.ok(md.includes(h), h);
   for (const t of REC.core.templates) assert.ok(md.includes(`### ${t} (`), t);
-  assert.match(md, /as its author/);
-  assert.match(md, /core apply --id arrays-strings --auditor/);
+  assert.match(md, /rows_sha256/);
+  assert.match(md, /learner who studies with the core must not read it/);
+  assert.deepEqual(coreSettings(REC).map(([k]) => k), ['goal_skills', 'rung1_hints', 'core']);
+  assert.deepEqual(coreSettings(REC)[2][1], { id: 'arrays-strings', sha256: REC.sha });
   db.close();
 });
 
-test('coreOverlay audits exactly the core and keeps edge marks', () => {
-  const prev = { items: { 'lru-cache': { audited: true } }, edges: [{ type: 'requires', from: 'a', to: 'b' }], templates: ['chk.x'], catalog_audited: false };
-  const ov = coreOverlay(prev, REC, { auditor: 'A', nowMs: T0 });
-  assert.deepEqual(Object.keys(ov.items).sort(), [...REC.core.items, ...REC.core.transfer_reserve].sort());
-  assert.ok(Object.values(ov.items).every((x) => x.audited === true && x.approaches_complete === false));
-  assert.deepEqual(ov.templates, [...REC.core.templates].sort());
-  assert.deepEqual(ov.edges, prev.edges);
-  assert.equal(ov.catalog_audited, true);
-  assert.equal(ov.core.sha256, REC.sha);
-  assert.deepEqual(coreSettings(REC).map(([k]) => k), ['goal_skills', 'rung1_hints', 'core']);
-});
-
-test('learnctl core list, show and apply; study needs the audit; doctor and report see the core', () => {
+test('learnctl core list, show and use; study needs a covered core; doctor and report see the core', () => {
   const sb = sandbox();
   try {
     initHome(sb);
     let r = sb.run(['core', 'list']);
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /^arrays-strings {2}/m);
-    assert.doesNotMatch(r.out, /\[applied/);
-    assert.equal(sb.run(['study', '--dry-run']).code, 1, 'an unaudited catalog is refused');
+    assert.match(r.out, /model review of \d{4}-\d{2}-\d{2}: covers the current rows/);
+    assert.doesNotMatch(r.out, /\[in use/);
+    assert.match(sb.run(['study', '--dry-run']).err, /no core is chosen/);
 
     const packet = path.join(sb.dir, 'packet.md');
     r = sb.run(['core', 'show', '--id', 'arrays-strings', '--out', packet]);
     assert.equal(r.code, 0, r.err);
-    assert.match(readFileSync(packet, 'utf8'), /^# Audit packet: /);
-
-    assert.equal(sb.run(['core', 'apply', '--id', 'arrays-strings']).code, 2, '--auditor is required');
-    assert.equal(sb.run(['core', 'apply', '--id', 'no-such-core', '--auditor', 'A']).code, 1);
+    assert.match(r.out, /Its model review \(\d{4}-\d{2}-\d{2}\) covers these rows/);
+    assert.match(readFileSync(packet, 'utf8'), /^# Review packet: /);
+    assert.match(readFileSync(packet, 'utf8'), /^## Model review$/m);
     assert.equal(sb.run(['core', 'show', '--id', '../x']).code, 2);
 
-    r = sb.run(['core', 'apply', '--id', 'arrays-strings', '--auditor', 'Test Author']);
+    r = sb.run(['core', 'use', '--id', 'arrays-strings']);
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /Settings recorded: goal_skills, rung1_hints, core/);
-    const ov = JSON.parse(readFileSync(path.join(sb.home, 'catalog-audit.json'), 'utf8'));
-    assert.equal(ov.core.id, 'arrays-strings');
-    assert.equal(Object.keys(ov.items).length, REC.core.items.length + REC.core.transfer_reserve.length);
-
-    r = sb.run(['core', 'apply', '--id', 'arrays-strings', '--auditor', 'Test Author']);
-    assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /Previous overlay saved to /);
+    r = sb.run(['core', 'use', '--id', 'arrays-strings']);
     assert.match(r.out, /Settings unchanged/);
-    assert.ok(readdirSync(sb.home).some((f) => f.startsWith('catalog-audit.json.bak-')));
+    assert.ok(!existsSync(path.join(sb.home, 'catalog-audit.json')));
 
-    assert.match(sb.run(['core', 'list']).out, /\[applied\]/);
-    assert.match(sb.run(['catalog', 'status']).out, /audited by Test Author/);
-    assert.match(sb.run(['doctor']).out, /^PASS {2}core: arrays-strings/m);
-    assert.equal(sb.run(['study', '--dry-run']).code, 0, 'the audited core lets study start');
+    assert.match(sb.run(['core', 'list']).out, /\[in use\]/);
+    assert.match(sb.run(['doctor']).out, /^PASS {2}core: arrays-strings, sha256 \S+, covered by its model review$/m);
+    r = sb.run(['study', '--dry-run']);
+    assert.equal(r.code, 0, r.err);
+    assert.doesNotMatch(r.err, /provisional|audit/i);
 
     r = sb.run(['report']);
     assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /Core: arrays-strings/);
+    assert.match(r.out, /Core: arrays-strings \(sha256 \S+\)/);
+    assert.doesNotMatch(r.out, /provisional|audited/);
     const out = path.join(sb.dir, 'sample');
     r = sb.run(['report', '--sample', '3', '--sample-out', out, '--json', path.join(sb.dir, 'r.json')]);
     assert.equal(r.code, 0, r.err);
@@ -121,11 +107,15 @@ test('learnctl core list, show and apply; study needs the audit; doctor and repo
     assert.equal(JSON.parse(readFileSync(path.join(sb.dir, 'r.json'), 'utf8')).core.id, 'arrays-strings');
     assert.equal(sb.run(['report', '--sample', '3']).code, 2, '--sample needs --sample-out');
 
-    // A core file that no longer matches its audit is reported.
+    // A core file that no longer matches the chosen one, as after an update: doctor says so, and study goes on with the shipped file.
     const ctx = makeCtx({ home: sb.home });
     appendEvent(ctx.db, ctx, { type: 'settings_changed', actor: 'learner', source: SRC.learnctl, capture: 'observed', attested: 1, payload: { key: 'core', value: { id: 'arrays-strings', sha256: '0'.repeat(64) } } });
     ctx.close();
-    assert.match(sb.run(['doctor']).out, /^WARN {2}core: core arrays-strings changed since its audit/m);
+    assert.match(sb.run(['doctor']).out, /^WARN {2}core: core arrays-strings changed since it was chosen/m);
+    r = sb.run(['study', '--dry-run']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /the built-in core "arrays-strings" \(your problem set\) has a new version/);
+    assert.match(sb.run(['doctor']).out, /^PASS {2}core: arrays-strings, /m);
   } finally {
     sb.cleanup();
   }
@@ -139,15 +129,13 @@ async function commit(s, id, plan) {
 
 async function hint(s, id, tried) {
   s.say(`Can I have a hint? ${tried}`);
-  return s.call('request_hint', { episode_id: id, tried });
+  return s.call('request_hint', { episode_id: id, asked: 'Can I have a hint?' });
 }
 
-/** An e2e home with the core audited and applied, as `learnctl core apply` leaves it. */
+/** An e2e home with the catalog installed with its review coverage and the core chosen, as `learnctl core use` leaves it. */
 function coreHome(o = {}) {
   const s = setup({ simulation: false, settings: { max_diagnostics_per_session: 2 }, ...o });
-  const file = path.join(s.home, 'catalog-audit.json');
-  writeFileSync(file, JSON.stringify(coreOverlay(null, REC, { auditor: 'Test', nowMs: s.now() })));
-  installCatalog(s.db, readCatalog(CATALOG_DIR, file), { nowMs: s.now() });
+  installCatalog(s.db, loadCatalog(CATALOG_DIR), { nowMs: s.now() });
   rebuild(s.db, s.ctx);
   for (const [key, value] of coreSettings(REC)) {
     // The two frequency-count items the rung test may use keep no core hint, so their rung 1 tries the official one.
@@ -164,7 +152,8 @@ test('an e0 = 4 entry scaffold shows two curated examples, never a community sol
     const r0 = await s.call('start_episode', { item: 'two-sum' });
     assert.equal(r0.ok, true, JSON.stringify(r0));
     s.say('My plan: scan once and remember what I have seen. Confidence 60%');
-    const r = await s.call('record', { episode_id: r0.episode_id, kind: 'plan', text: 'scan once and remember what I have seen', confidence: 0.6 });
+    await s.call('record', { episode_id: r0.episode_id, kind: 'plan', text: 'scan once and remember what I have seen', confidence: 0.6 });
+    const r = await hint(s, r0.episode_id, '');
     assert.equal(r.entry_scaffold.kind, 'worked_examples');
     assert.equal(r.entry_scaffold.worked_examples.length, 2);
     const node = kcRow(s.db, 'tech.hash-seen-lookup').content;
@@ -185,7 +174,7 @@ test('an e0 = 4 entry scaffold shows two curated examples, never a community sol
   } finally { s.cleanup(); }
 });
 
-test('rungs 1 to 4 on a core item: a dropped official hint, then the curated worked example; the report counts them', async () => {
+test('rungs 1, 2 and 4 on a core item: a dropped official hint, then next steps; the report counts them', async () => {
   const problem = (slug) => ({ ...fakeProblem(slug), hints: ['Use a hash map to count the letters.'] });
   const s = coreHome({ problem });
   try {
@@ -214,36 +203,30 @@ test('rungs 1 to 4 on a core item: a dropped official hint, then the curated wor
     assert.equal(r.hint.source, 'rung_spec');
     assert.equal('official_hint_dropped' in r.hint, false, 'the reason stays in the event log');
     assert.equal(s.events('hint_given').at(-1).payload.official_hint_dropped, 'names_structure_or_technique');
-    s.assistant(`Here is a nudge: ${r.hint.text}`);
+    assert.ok(r.hint.approaches.length);
+    s.assistant('Here is a nudge: look at how often each letter shows up.');
 
     s.advance(241_000);
     r = await hint(s, id, 'Then I tried checking each letter of the first string in the second one');
     assert.equal(r.hint.rung, 2, JSON.stringify(r));
     s.advance(301_000);
     r = await hint(s, id, 'After that I removed matched letters from a list but it gets slow');
-    assert.equal(r.hint.rung, 3, JSON.stringify(r));
-    assert.deepEqual(r.hint.subgoals, kcRow(s.db, 'tech.frequency-count').content.subgoals);
+    assert.equal(r.hint.kind, 'next_step', JSON.stringify(r));
 
     s.write(id, HASHING_SOLUTIONS[acq] + '# verdict: WA 3/10\n');
     assert.equal((await s.call('submit', { episode_id: id })).verdict, 'WA');
     s.advance(301_000);
     r = await hint(s, id, 'My counting version fails a case with repeated letters');
-    assert.equal(r.hint.rung, 4, JSON.stringify(r));
-    assert.equal(r.hint.source, 'curated');
-    assert.deepEqual(r.hint.worked_example.subgoals, kcRow(s.db, 'tech.frequency-count').content.subgoals);
-    const h4 = s.events('hint_given').at(-1).payload;
-    assert.equal(h4.worked_example_ids.length, 1);
-    assert.equal(h4.worked_example_slugs[0], h4.sibling_slug);
-    const ex = kcRow(s.db, 'tech.frequency-count').content.worked_examples.find((e) => e.id === h4.worked_example_ids[0]);
-    assert.equal(r.hint.worked_example.solution_code, ex.code, 'the curated code');
-    assert.match(ex.code, /# Subgoal 1: /);
+    assert.equal(r.hint.kind, 'next_step', JSON.stringify(r));
+    assert.equal('worked_example' in r.hint, false, 'a solved example is opening help, never a later hint');
+    assert.equal(s.events('hint_given').at(-1).payload.rung, 4);
 
     const rep = trialReport(s.db, { nowMs: s.now() });
     assert.equal(rep.core.id, 'arrays-strings');
     assert.equal(rep.episodes.study, 2);
-    assert.deepEqual(rep.hints.by_rung_source, { '1/rung_spec': 1, '2/rung_spec': 1, '3/rung_spec': 1, '4/curated': 1 });
+    assert.deepEqual(rep.hints.by_rung_source, { '1/rung_spec': 1, '2/rung_spec': 1, '4/next_step': 2 });
     assert.deepEqual(rep.hints.official_dropped, { names_structure_or_technique: 1 });
-    assert.equal(rep.hints.worked_examples_shown, 1);
+    assert.equal(rep.hints.worked_examples_shown, 0);
 
     const smp = sampleTurns(s.db, { n: 5, salt: 'test' });
     assert.ok(smp.turns.length >= 1, JSON.stringify(smp));

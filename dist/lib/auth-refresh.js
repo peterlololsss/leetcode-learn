@@ -5,6 +5,11 @@ import path from 'node:path';
 import { openDb, tx } from './db.js';
 
 const TTL_MS = 10 * 60_000;
+/** Saving is short, and one stuck `updating` row would hold up every session of the site. */
+const UPDATING_MS = 3 * 60_000;
+/** How long a helper may stay silent before the next blocked call starts another. */
+const HELPER_MS = 30_000;
+const CAN_SIGN_IN = "('waiting_for_user', 'rejected', 'unavailable')";
 const ACTIVE = "('waiting_for_user', 'updating', 'stored', 'rejected', 'unavailable')";
 const CAN_RECEIVE_UPDATE = "('waiting_for_user', 'updating', 'stored', 'rejected', 'unavailable', 'later')";
 const authDb = (home) => path.join(home, 'auth-refresh.db');
@@ -14,6 +19,7 @@ function withRequests(home, fn, { create = false, write = false } = {}) {
   if (!create && !existsSync(file)) return undefined;
   const db = openDb(file, { readOnly: !create && !write });
   try {
+    // notified: until when the helper of the last blocked call holds the request (HELPER_MS); 0 when none does.
     if (create) db.exec(`
       CREATE TABLE IF NOT EXISTS requests (
         id TEXT PRIMARY KEY, launch TEXT NOT NULL, session TEXT NOT NULL, site TEXT NOT NULL,
@@ -29,6 +35,7 @@ function withRequests(home, fn, { create = false, write = false } = {}) {
 export function requestRefresh(home, scope, now = Date.now()) {
   return withRequests(home, (db) => {
     db.prepare("DELETE FROM requests WHERE expires <= ?").run(now);
+    if (hasTable(db, 'attempts')) db.exec('DELETE FROM attempts WHERE request_id NOT IN (SELECT id FROM requests)');
     db.prepare(`INSERT INTO requests (id, launch, session, site, state, expires)
       VALUES (?, ?, ?, ?, 'waiting_for_user', ?)
       ON CONFLICT (launch, session, site) DO UPDATE SET
@@ -45,15 +52,22 @@ export function pendingRefresh(home, scope, now = Date.now()) {
     .get(scope.launch, scope.session, scope.site, now));
 }
 
+export function pendingForSite(home, site, now = Date.now()) {
+  return withRequests(home, (db) => db.prepare(`SELECT * FROM requests
+    WHERE site = ? AND expires > ? AND state IN ${ACTIVE}`).all(site, now)) ?? [];
+}
+
 export function getRefresh(home, id, now = Date.now()) {
   return withRequests(home, (db) => db.prepare('SELECT * FROM requests WHERE id = ? AND expires > ?').get(id, now));
 }
 
 export function moveRefresh(home, id, from, to, now = Date.now()) {
-  return Boolean(withRequests(home, (db) => db.prepare(`UPDATE OR IGNORE requests
-    SET state = ?, notified = CASE WHEN ? = 'rejected' THEN 0 ELSE notified END,
-        expires = CASE WHEN ? IN ('updating', 'stored', 'later') THEN ? ELSE expires END
-    WHERE id = ? AND state = ? AND expires > ?`).run(to, to, to, now + TTL_MS, id, from, now).changes, { write: true }));
+  return Boolean(withRequests(home, (db) => {
+    // An expired `updating` row would still hold the site's one update.
+    db.prepare('DELETE FROM requests WHERE expires <= ?').run(now);
+    return db.prepare('UPDATE OR IGNORE requests SET state = ?, expires = ? WHERE id = ? AND state = ?')
+      .run(to, now + (to === 'updating' ? UPDATING_MS : TTL_MS), id, from).changes;
+  }, { write: true }));
 }
 
 export function recordCredentialUpdate(home, site, now = Date.now()) {
@@ -68,8 +82,10 @@ export function recordCredentialUpdate(home, site, now = Date.now()) {
   }, { write: true });
 }
 
+const hasTable = (db, name) => Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table'").get(name));
+
 function credentialRevision(db, id) {
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'credential_updates' AND type = 'table'").get()) return null;
+  if (!hasTable(db, 'credential_updates')) return null;
   return db.prepare('SELECT revision FROM credential_updates WHERE request_id = ?').get(id)?.revision ?? null;
 }
 
@@ -77,17 +93,72 @@ function finishCredentialUpdate(home, request, revision, state, now = Date.now()
   return withRequests(home, (db) => tx(db, () => {
     if (credentialRevision(db, request.id) !== revision) return false;
     const updated = db.prepare(`UPDATE requests
-      SET state = ?, notified = CASE WHEN ? = 'rejected' THEN 0 ELSE notified END
-      WHERE id = ? AND state = ? AND expires > ?`)
-      .run(state, state, request.id, request.state, now).changes;
+      SET state = ? WHERE id = ? AND state = ? AND expires > ?`)
+      .run(state, request.id, request.state, now).changes;
     if (updated && revision) db.prepare('DELETE FROM credential_updates WHERE request_id = ?').run(request.id);
     return Boolean(updated);
   }), { write: true });
 }
 
-export function claimRefreshNotice(home, id, now = Date.now()) {
-  return Boolean(withRequests(home, (db) => db.prepare(`UPDATE requests SET notified = 1
-    WHERE id = ? AND expires > ? AND notified = 0`).run(id, now).changes, { write: true }));
+// One sign-in attempt at a time. The blocked call claims the request for a helper; the helper takes it over with a
+// token, renews the claim while it runs, and says how it ended. A helper that dies stops renewing, and one that lost
+// its token stops, so a request never has two.
+function withAttempts(home, fn) {
+  return withRequests(home, (db) => {
+    db.exec('CREATE TABLE IF NOT EXISTS attempts (request_id TEXT PRIMARY KEY, helper TEXT, problem TEXT)');
+    return tx(db, () => fn(db));
+  }, { write: true });
+}
+
+const putAttempt = (db, id, helper, problem) => db.prepare('INSERT OR REPLACE INTO attempts (request_id, helper, problem) VALUES (?, ?, ?)')
+  .run(id, helper, problem);
+
+/** May this blocked call start a helper? Also gives the learner the full time again. */
+export function claimAttempt(home, id, now = Date.now()) {
+  return Boolean(withAttempts(home, (db) => {
+    const claimed = db.prepare(`UPDATE requests SET notified = ?, expires = ?
+      WHERE id = ? AND expires > ? AND notified <= ? AND state IN ${CAN_SIGN_IN}`)
+      .run(now + HELPER_MS, now + TTL_MS, id, now, now).changes;
+    if (claimed) putAttempt(db, id, null, null);
+    return claimed;
+  }));
+}
+
+/** The helper takes the request over, also after a rejected or unavailable check. @returns {{helper, expires}|null} */
+export function beginAttempt(home, id, now = Date.now()) {
+  return withAttempts(home, (db) => {
+    const held = db.prepare(`SELECT 1 FROM requests JOIN attempts ON request_id = id
+      WHERE id = ? AND helper IS NOT NULL AND notified > ?`).get(id, now);
+    const attempt = { helper: randomUUID(), expires: now + TTL_MS };
+    if (held || !db.prepare(`UPDATE requests SET state = 'waiting_for_user', notified = ?, expires = ?
+      WHERE id = ? AND expires > ? AND state IN ${CAN_SIGN_IN}`)
+      .run(now + HELPER_MS, attempt.expires, id, now).changes) return null;
+    putAttempt(db, id, attempt.helper, null);
+    return attempt;
+  }) ?? null;
+}
+
+/** Renew the claim. False when the request ended, moved on, or belongs to another helper. */
+export function holdAttempt(home, id, helper, now = Date.now()) {
+  return Boolean(withAttempts(home, (db) => db.prepare(`UPDATE requests SET notified = ?
+    WHERE id = ? AND expires > ? AND state = 'waiting_for_user'
+      AND EXISTS (SELECT 1 FROM attempts WHERE request_id = id AND helper = ?)`)
+    .run(now + HELPER_MS, id, now, helper).changes));
+}
+
+/** Release the request. `problem` (a fixed name, never free text) is what the next notice reports, or null. */
+export function endAttempt(home, id, helper, problem = null, now = Date.now()) {
+  withAttempts(home, (db) => {
+    if (!db.prepare('SELECT 1 FROM attempts WHERE request_id = ? AND helper = ?').get(id, helper)) return;
+    putAttempt(db, id, null, problem);
+    db.prepare(`UPDATE requests SET notified = 0, expires = CASE WHEN state IN ${CAN_SIGN_IN} THEN ? ELSE expires END
+      WHERE id = ? AND expires > ?`).run(now + TTL_MS, id, now);
+  });
+}
+
+export function attemptProblem(home, id) {
+  return withRequests(home, (db) => hasTable(db, 'attempts')
+    ? db.prepare('SELECT problem FROM attempts WHERE request_id = ?').get(id)?.problem : null) ?? null;
 }
 
 export function createAuthRecovery({ home, site, verify, isActive }) {
@@ -112,6 +183,11 @@ export function createAuthRecovery({ home, site, verify, isActive }) {
 
   return {
     failed,
+    /** Check the waiting requests once with the credential this tutor started with. */
+    checkOnce() {
+      recordCredentialUpdate(home, site);
+      for (const request of pendingForSite(home, site)) watch(request);
+    },
     async run(launch, session, fn) {
       if (!launch || launch.simulation) return fn();
       const scope = { launch: launch.launch_id, session, site };

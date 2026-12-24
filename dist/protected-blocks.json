@@ -27,7 +27,7 @@
     {
       "skill": "retrieval-practice",
       "id": "retrieval-core",
-      "sha256": "6e559d9797bc158685b1b0d156b1deedbae8756a90fb3b586c508367dbe22178"
+      "sha256": "d843c466e42c541170e6286799bb1834f53c0de7dd9826fbf00fe6768057741d"
     },
     {
       "skill": "skill-maintainer",
@@ -37,37 +37,37 @@
     {
       "skill": "solve-episode",
       "id": "answer-push-episode",
-      "sha256": "55b7942dc0a1ee32e9690406e3ff3df1c72bb73d099f38c0c3666d189da6ec52"
+      "sha256": "4b4c4f432fd8caec57c87186bb6e16b54ba8dedabf1e8d22caf03c4aff52ec2b"
     },
     {
       "skill": "solve-episode",
       "id": "episode-core",
-      "sha256": "d82c293a97ccc27f7a5d65e55019e6f3e20db76bd64f0fdf91e23e62c801202f"
+      "sha256": "da5b12a53d15b78937f9f1d1252ef3dd7e4b14ea0f26cee933db8d27f6e3b5cf"
     },
     {
       "skill": "solve-episode",
       "id": "failure-analysis",
-      "sha256": "55203d23bd097657fe3edc3c18d20d1ab5eb6f58a0d0f4b17f08ba7b0153b0f1"
+      "sha256": "14fd30fbc4ad74d2c471eefb2edc41044c3ccc22213ca3e5774b6e5d6d2ead1b"
     },
     {
       "skill": "solve-episode",
       "id": "ladder",
-      "sha256": "147bd4b81df904e87f6392dff41791494c6c752975eb82f18d34a27b0322e943"
+      "sha256": "c294a84361659a32863470f727b710edfd59deb8a8da9040c34a12afdd6dbb9b"
     },
     {
       "skill": "transfer-probe",
       "id": "probe-core",
-      "sha256": "6efa19cd4626e91d98cd2f1ee4ae2d8190f41b34493d8a653c781a06ca3fb408"
+      "sha256": "816b03b74f2a4fd74df4d06bb24ef047c2e557609b6c92199d17b5f9d3b3fdf3"
     },
     {
       "skill": "tutor-session",
       "id": "answer-push",
-      "sha256": "31bca4778bd35fa0000376ee6aa654b99d0e8279430f024cee8604863c7e1d5b"
+      "sha256": "028dda6d3f58208edb6bad11fba6944f7ae02809aac51cc1df976fb44971f6d0"
     },
     {
       "skill": "tutor-session",
       "id": "session-core",
-      "sha256": "2c55310b044898ab87b131d12aff92b89d7ed1b9816118caae3f5db820346f1a"
+      "sha256": "5f96ec14f8a027fc52128c4f11f2d344c2920e3c18c5dacbc2ae3391b643f352"
     }
   ]
 }

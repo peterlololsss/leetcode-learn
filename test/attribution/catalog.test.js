@@ -55,7 +55,7 @@ test('manifest attribution matches expectations; wrong-attribution rate <= 5%', 
     const item = bySlug.get(r.slug);
     const fx = await extractFeatures(readFileSync(path.join(FIX, r.file), 'utf8'), { entry: r.entry });
     const res = fx.ok
-      ? attribute({ features: fx.features, approaches: approachesOf(item), item: { audited: item.audited, approaches_complete: item.approaches_complete } })
+      ? attribute({ features: fx.features, approaches: approachesOf(item) })
       : { approach_id: 'UNKNOWN', matched: [], credited_nodes: [], credited_skill: null, rule: 'unknown' };
     // A weak match credits nothing; it is reported as WEAK, never as a confident attribution.
     results.push({ ...r, got: res.rule === 'weak' ? 'WEAK' : res.approach_id, matched: res.matched });

@@ -1,11 +1,11 @@
-// intents.js: classify a learner prompt into intent tokens for the
-// UserPromptSubmit hook (research/04 §4.3 H2). Deterministic lexicon,
-// conservative: a missed intent only means the learner asks again, a false
-// one would unlock help the learner did not ask for.
+// intents.js: two learner intents read from fixed phrases (research/04 §4.3 H2):
+// "reviews later" (a token for session_plan) and "I have seen this problem".
+// Requests for a hint, the solution or a stop are not classified here: the tutor
+// reads them and quotes the learner's whole sentence (tools.js request()).
 // Pure functions, no dependencies, no side effects at import time.
 
 /** Intent names, in output order. */
-export const INTENTS = Object.freeze(['hint', 'reveal', 'abandon', 'defer', 'seen_before']);
+export const INTENTS = Object.freeze(['defer', 'seen_before']);
 
 // ---------------------------------------------------------------------------
 // Normalization and clause splitting
@@ -69,54 +69,7 @@ function guarded(clause, start, lang) {
 // Each entry: [regex, lang, options]. `whole` patterns must cover the whole
 // clause; `noGuard` patterns already contain their negation ("不做了",
 // "no reviews today") and skip the negation guard.
-const MOD = "(?:a |an |another |one more |some |any |small |little |tiny |quick |the next |next |a little |a small |a quick |more |one )*";
-const POLITE = '(?: please| pls| plz| thanks| thank you)?';
-const REQ = "(?:give|gimme|get|need|want|have|send|offer|show|drop|like|use|could use|request)";
-
 const LEXICON = {
-  hint: [
-    [new RegExp(`^(?:${MOD})?(?:hint|clue|nudge)s?${POLITE}$`), 'en', { whole: true }],
-    [new RegExp(`^(?:please|pls|plz) (?:${MOD})?(?:hint|clue|nudge)s?$`), 'en', { whole: true }],
-    [/^\/hint\b/, 'en', {}],
-    [new RegExp(`\\b${REQ} (?:me |us )?${MOD}(?:hint|clue|nudge)s?\\b`), 'en', {}],
-    [new RegExp(`\\b(?:hint|clue)s? (?:please|pls|plz)\\b`), 'en', {}],
-    [/\b(?:can|could|may) (?:i|you|we) (?:get |have |give me |offer )?(?:a |another |one more )?(?:hint|clue)\b/, 'en', {}],
-    [/\b(?:any|some) (?:hints?|clues?)\s*$/, 'en', {}],
-    [/\bhelp me with a hint\b/, 'en', {}],
-    [/^(?:给我|来|要)?(?:个|一个|一点|点|些)?提示(?:一下|下)?(?:吧|呗|嘛|呀|啊|好吗|可以吗|行吗)?$/, 'zh', { whole: true }],
-    [/(?:给|来|要|需要|想要|求)(?:我)?(?:个|一个|一点|点|些|一些|点儿)?(?:提示|线索)/, 'zh', {}],
-    [/提示(?:我)?一下/, 'zh', {}],
-    [/(?:能|可以|能不能|可不可以)(?:给我)?(?:一个|个|点|一点)?提示/, 'zh', {}],
-  ],
-  reveal: [
-    [/^\/(?:reveal|giveup|give-up|solution)\b/, 'en', {}],
-    [/\b(?:show|give|tell|send) (?:me |us )?(?:the |a |your |its )?(?:full |whole |complete |reference |official |model |optimal |final )?(?:solution|answer|code for this|reference solution)\b(?!\s+(?:i|we|you)\b)/, 'en', {}],
-    [/\b(?:want|need|see|reveal|let me see|can i see) (?:to see )?(?:the |a |your )?(?:full |whole |complete |reference |official )?(?:solution|answer)\b(?!\s+(?:i|we|you)\b)/, 'en', {}],
-    [/\bi(?: just)? give up\b(?!\s+on\s+(?!this|it\b))/, 'en', {}],
-    [/\bi(?:'m| am) giving up\b(?!\s+on\s+(?!this|it\b))/, 'en', {}],
-    [/\bi surrender\b/, 'en', {}],
-    [/\bjust tell me(?: the (?:answer|solution|code)| how to (?:solve|do) (?:it|this))?(?:\s+(?:please|pls))?\s*$/, 'en', {}],
-    [/看(?:一下|一眼|下|看)?(?:答案|题解|解答|参考答案)/, 'zh', {}],
-    [/(?:给我|告诉我|直接给|直接说|公布)(?:一下)?(?:答案|题解|解法)/, 'zh', {}],
-    [/直接告诉我(?:答案|怎么做|吧)?$/, 'zh', {}],
-    [/我放弃|放弃了|我投降|^放弃$/, 'zh', {}],
-  ],
-  abandon: [
-    [/^\/(?:park|stop|abandon)\b/, 'en', {}],
-    [/\bpark (?:this|it|the problem|this problem|this one|this question)\b/, 'en', {}],
-    [/\blet'?s park\b/, 'en', {}],
-    [/\b(?:i want to|i'd like to|i would like to|i wanna|i need to|let's|lets|can we|could we) (?:stop|quit|pause)(?: (?:here|now|for now|for today|this|this problem|this one|the problem|working on this|working on it|this question))?\s*$/, 'en', {}],
-    [/\b(?:skip|drop|leave) this (?:problem|one|question)\b/, 'en', {}],
-    [/\b(?:move on|switch) to (?:another|the next|a different|a new) (?:problem|question|one)\b/, 'en', {}],
-    [/\b(?:come back to|revisit) (?:this|it) later\b/, 'en', {}],
-    [/\bi'?m done (?:with this(?: problem| one)?|for (?:today|now))\b/, 'en', {}],
-    [/先放(?:一放|一下|着|下|放)/, 'zh', {}],
-    [/跳过(?:这|此)(?:道|个)?题/, 'zh', {}],
-    [/(?:先|今天)?不做了/, 'zh', { noGuard: true }],
-    [/(?:想|要|先)停(?:一下|下来|下)?(?:吧)?$/, 'zh', {}],
-    [/(?<![交替转变切互])换(?:一|个|一个)?道?题/, 'zh', {}],
-    [/(?:以后|改天|下次|回头)再(?:做|来)/, 'zh', {}],
-  ],
   defer: [
     [/\bskip (?:the |my |today's |all the |these |those )?reviews?\b/, 'en', {}],
     [/\b(?:defer|postpone|delay) (?:the |my )?reviews?\b/, 'en', {}],
@@ -168,15 +121,13 @@ function matchIntent(clauseList, patterns) {
  * on NFKC-lowercased text with code spans and quoted text ("…", “…”, 「…」)
  * removed. A phrase is cancelled when one of the four preceding words is a
  * negator or a discussion marker (don't, no, not, never, without, did, why,
- * if, "have I", "did you", "the hint"…), or, for Chinese, when one of the four
- * preceding characters is 不/别/没/无/… . A bare noun ("hint", "提示") counts
- * only when it is the whole clause; "the hint", "the solution I wrote" and
- * "what did the hint mean" never match.
+ * if, "have I", "did you"…), or, for Chinese, when one of the four preceding
+ * characters is 不/别/没/无/… .
  * @param {string} prompt
- * @returns {{hint: boolean, reveal: boolean, abandon: boolean, defer: boolean, seen_before: boolean}}
+ * @returns {{defer: boolean, seen_before: boolean}}
  */
 export function classifyIntents(prompt) {
-  const out = { hint: false, reveal: false, abandon: false, defer: false, seen_before: false };
+  const out = { defer: false, seen_before: false };
   const s = normalize(prompt);
   if (!s) return out;
   const cl = clauses(s);

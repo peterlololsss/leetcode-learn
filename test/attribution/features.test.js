@@ -404,6 +404,16 @@ for (const [file, want] of Object.entries(PY_AST_5)) {
   });
 }
 
+// Python 3.15 leaves the default ctx=Load() out of ast.dump(); a store and the same load must still compare equal.
+test('a count written as c[x] = c[x] + 1 is a counter on every Python version', () => {
+  const code = 'def f(a):\n    c = {}\n    for x in a:\n        if x not in c:\n            c[x] = 0\n        c[x] = c[x] + 1\n    return c\n';
+  const p = spawnSync('python3', ['-I', DEFAULT_SCRIPT_PATH], { input: JSON.stringify({ code, entry: null }), encoding: 'utf8' });
+  assert.equal(p.status, 0);
+  const res = JSON.parse(p.stdout);
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.features.counter, 1);
+});
+
 // py-ast-4: an annotated assignment (`x: T = v`) is read as the plain assignment it performs, so typed code
 // gives the features of its untyped twin. Before py-ast-4, the typed LRU cache had no linked_nodes and the
 // typed binary search on the answer had no binary_search_loop.

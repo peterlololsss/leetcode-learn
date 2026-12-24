@@ -29,12 +29,12 @@ export function allowedNext(ep, f = {}) {
     }
     case 'ATTEMPTING': {
       const r = ['run(episode_id, input?)', 'submit(episode_id)', 'record(kind=restatement)', ...parkish];
-      if (ep.mode !== 'diagnostic') r.splice(2, 0, 'request_hint(episode_id, tried)', 'reveal(episode_id)');
+      if (ep.mode !== 'diagnostic') r.splice(2, 0, 'request_hint(episode_id, asked)', 'reveal(episode_id, asked)');
       if (ep.mode === 'diagnostic') r.push(close('no_first_step'));
       return r;
     }
     case 'FAILURE_ANALYSIS':
-      return ['record(kind=failure_prediction)', 'run(episode_id, input?)', ...(ep.mode !== 'diagnostic' ? ['request_hint(episode_id, tried)', 'reveal(episode_id)'] : []), ...parkish];
+      return ['record(kind=failure_prediction)', 'run(episode_id, input?)', ...(ep.mode !== 'diagnostic' ? ['request_hint(episode_id, asked)', 'reveal(episode_id, asked)'] : []), ...parkish];
     case 'CONSOLIDATING': {
       const r = ['record(kind=self_explanation)'];
       if (f.hasSelfExplanation) r.push('record(kind=link)');
@@ -42,7 +42,7 @@ export function allowedNext(ep, f = {}) {
       return r;
     }
     case 'REVEALED':
-      return ['record(kind=restatement)', 'record(kind=self_explanation)', close('revealed')];
+      return ['record(kind=restatement)', 'record(kind=self_explanation)', 'run(episode_id, input?)', close('revealed')];
     default:
       return [];
   }

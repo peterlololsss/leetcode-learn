@@ -1,19 +1,18 @@
-// learnctl core: a small subset of the catalog for a trial, audited by its author instead of the learner
-// (research/11 §5, TRIAL.md). A core lists skills, practice items, transfer reserves, check templates and a
-// rung-1 hint per item. `core show` validates it against the shipped catalog and writes the audit packet;
-// `core apply` records the audit of exactly that core in the overlay, reinstalls the catalog, and sets the
-// goal skills and the core's rung-1 hints. The audit is either a person's (--auditor) or, when no person can
-// audit the core, its shipped model review (--model-review: catalog/cores/reviews/<id>.json), which must
-// cover exactly the current packet and is recorded as no person's audit.
+// learnctl core: a small subset of the catalog that models wrote and models reviewed (research/11 §5, TRIAL.md).
+// A core lists skills, practice items, transfer reserves, check templates and a rung-1 hint per item. Its review
+// record (catalog/cores/reviews/<id>.json) pins the digest of its content rows (packetRows); at catalog install,
+// reviewCoverage marks the rows of every core whose record verifies as reviewed. `core show` validates a core and
+// writes its review packet (for reviewers and maintainers, never the learner); `core use` records which core the
+// learner studies (goal skills, rung-1 hints).
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { CATALOG_DIR } from '../paths.js';
 import { openDb, migrate } from '../db.js';
-import { readCatalog, installCatalog, kcRow, approachesFor, transformsFor, templateById } from '../catalog.js';
+import { readCatalog, installCatalog, catalogStatus, kcRow, approachesFor, transformsFor, templateById } from '../catalog.js';
 import { targetNode, workedExamplesFor, officialHintCheck } from '../content.js';
 import { instantiate } from '../checks/index.js';
 import { checkCtx } from '../planner.js';
-import { sha256 } from '../util.js';
+import { sha256, pj } from '../util.js';
 
 export const CORES_DIR = path.join(CATALOG_DIR, 'cores');
 const ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -44,17 +43,55 @@ export function readReview(id, dir = REVIEWS_DIR) {
   return { file, sha: sha256(raw), review: JSON.parse(raw) };
 }
 
-/** The shipped catalog in memory, without any overlay: what the author audits. */
+/** The shipped catalog in memory, with nothing marked reviewed: what a review checks. */
 export function catalogDb(catalogDir = CATALOG_DIR) {
   const db = openDb(':memory:');
   migrate(db);
-  const cat = readCatalog(catalogDir, null);
+  const cat = readCatalog(catalogDir);
   installCatalog(db, cat);
   return { db, version: cat.version };
 }
 
+const coverageCache = new Map();
+
 /**
- * Check a core against an installed catalog. Errors make `core apply` refuse; warnings are printed.
+ * Which shipped rows a model review covers: for every core in <catalogDir>/cores whose record verifies against the
+ * core file and its content rows (and which validates without errors), its items, reserves and templates.
+ * Cached per catalog version.
+ * @returns {{cores: string[], items: Set<string>, templates: Set<string>, edges: Set<string>, problems: Record<string,string[]>}}
+ */
+export function reviewCoverage(catalogDir = CATALOG_DIR) {
+  const version = readCatalog(catalogDir).version;
+  const key = `${catalogDir}|${version}`;
+  if (coverageCache.has(key)) return coverageCache.get(key);
+  const out = { cores: [], items: new Set(), templates: new Set(), edges: new Set(), problems: {} };
+  const coresDir = path.join(catalogDir, 'cores');
+  const cores = listCores(coresDir);
+  if (cores.length) {
+    const { db } = catalogDb(catalogDir);
+    try {
+      for (const rec of cores) {
+        const v = validateCore(db, rec.core);
+        const rv = readReview(rec.id, path.join(coresDir, 'reviews'));
+        const st = v.errors.length ? { ok: false, problems: v.errors } : reviewStatus(rec, rv, rowsDigest(db, rec, v, { contracts: referenceContracts(catalogDir) }));
+        if (!st.ok) { out.problems[rec.id] = st.problems; continue; }
+        out.cores.push(rec.id);
+        for (const slug of [...(rec.core.items || []), ...(rec.core.transfer_reserve || [])]) out.items.add(slug);
+        for (const id of rec.core.templates || []) out.templates.add(id);
+      }
+    } finally { db.close(); }
+  }
+  coverageCache.set(key, out);
+  return out;
+}
+
+/** The shipped catalog with its review coverage, ready for installCatalog. */
+export function loadCatalog(catalogDir = CATALOG_DIR) {
+  return { ...readCatalog(catalogDir), coverage: reviewCoverage(catalogDir) };
+}
+
+/**
+ * Check a core against an installed catalog. Errors make `core use` refuse and leave the core uncovered; warnings are printed.
  * @returns {{errors: string[], warnings: string[], rows: object[]}} rows: one per listed item, in core order
  */
 export function validateCore(db, core) {
@@ -110,28 +147,88 @@ export function validateCore(db, core) {
   return { errors, warnings, rows };
 }
 
-// ------------------------------------------------------------------ the audit packet
+// ------------------------------------------------------------------ the review packet
 
 const md = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const list = (xs) => (xs && xs.length ? xs.map((x) => `- ${x}`).join('\n') : '- (none)');
 
-function techniqueSection(db, node, rows) {
-  const c = node.content || {};
-  const out = [`### ${node.name} (\`${node.kc_id}\`)`, ''];
-  out.push(`- **Summary:** ${c.summary || '(none)'}`);
-  out.push(`- **Invariant:** ${c.invariant || '(none)'}`);
-  out.push(`- **Subgoals (rung 3, and the labels in every worked example):** ${(c.subgoals || []).map((s, i) => `${i + 1}. ${s}`).join('  ')}`);
-  out.push(`- **Cues:** ${(c.cues || []).join('; ') || '(none)'}`);
-  out.push(`- **Fails when:** ${(c.fails_when || []).join('; ') || '(none)'}`);
-  out.push(`- **Complexity:** ${c.complexity ? `${c.complexity.time} time, ${c.complexity.space} space` : '(none)'}`);
-  out.push(`- **Misconceptions:** ${(c.misconceptions || []).map((m) => `${m.text} (shows as: ${m.shows_as})`).join('; ') || '(none)'}`);
-  out.push(`- **Leak terms (en / zh):** ${(node.leak_terms?.en || []).join(', ') || '-'} / ${(node.leak_terms?.zh || []).join('、') || '-'}`);
+/**
+ * Everything the packet shows that a review checks, as plain data: the core's techniques (content, leak terms,
+ * curated worked examples), its items (rung-1 hint, transforms, approaches) and its check templates (an instance
+ * from seed 1, graded key, contract). The packet's content sections render from this object alone, and
+ * rowsDigest hashes it, so a review covers exactly these values (test: core/review.test.js).
+ */
+export function packetRows(db, rec, v, { contracts = referenceContracts() } = {}) {
+  const { core } = rec;
+  const techs = new Map();
+  for (const r of v.rows) if (r.node) { if (!techs.has(r.node.kc_id)) techs.set(r.node.kc_id, { node: r.node, rows: [] }); techs.get(r.node.kc_id).rows.push(r); }
+  const bySkill = new Map();
+  for (const t of techs.values()) {
+    const sk = t.node.parent_id?.replace(/^skill\./, '') || '(none)';
+    if (!bySkill.has(sk)) bySkill.set(sk, []);
+    bySkill.get(sk).push(t);
+  }
+  const order = [...(core.skills || []), ...[...bySkill.keys()].filter((s) => !(core.skills || []).includes(s))].filter((s) => bySkill.has(s));
+  const technique = ({ node, rows }) => {
+    const c = node.content || {};
+    return {
+      kc_id: node.kc_id, name: node.name,
+      summary: c.summary ?? null, invariant: c.invariant ?? null, subgoals: c.subgoals || [], cues: c.cues || [], fails_when: c.fails_when || [],
+      complexity: c.complexity ? { time: c.complexity.time, space: c.complexity.space } : null,
+      misconceptions: (c.misconceptions || []).map((m) => ({ text: m.text, shows_as: m.shows_as })),
+      leak_terms: { en: node.leak_terms?.en || [], zh: node.leak_terms?.zh || [] },
+      items: rows.map((r) => ({ slug: r.slug, title: r.title, difficulty: r.difficulty, pool: r.pool, examples: r.examples })),
+      worked_examples: (c.worked_examples || []).map((e) => ({ id: e.id, title: e.title, slug: e.slug, statement: e.statement, example: e.example, complexity: e.complexity,
+        invariant_here: e.invariant_here, not_for: e.not_for || [], review_note: e.review_note ?? null, code: e.code })),
+      item_details: rows.map((r) => ({
+        slug: r.slug, title: r.title, difficulty: r.difficulty, pool: r.pool, hint: r.hint || null,
+        transforms: transformsFor(db, r.slug).map((t) => ({ kc_id: t.kc_id, from_approach: t.from_approach, to_approach: t.to_approach })),
+        approaches: approachesFor(db, r.slug, { simulation: true }).map((a) => ({ approach_id: a.approach_id, label: a.label, time_bound: a.time_bound,
+          passes: a.passes, core_all: a.core_all, signature: a.signature })),
+      })),
+    };
+  };
+  const cctx = checkCtx(db);
+  const templates = [];
+  for (const id of core.templates || []) {
+    const t = templateById(db, id);
+    if (!t) continue;
+    const ref = t.grader?.reference || '?';
+    let instance;
+    try { const inst = instantiate(t, 1, cctx); instance = { prompt: String(inst.prompt).trim(), display_key: inst.display_key }; } catch (e) { instance = { error: e.message }; }
+    templates.push({ id: t.id, form: t.form, nodes: t.nodes || [], grader_kind: t.grader?.kind || '?', reference: ref, contract: contracts[ref] || null, time_box_s: t.time_box_s ?? null, instance });
+  }
+  return { core: rec.id, skills: order.map((sk) => ({ skill: sk, techniques: bySkill.get(sk).map(technique) })), templates };
+}
+
+/** Canonical JSON (sorted keys) of a value. */
+function stable(x) {
+  if (Array.isArray(x)) return `[${x.map(stable).join(',')}]`;
+  if (x && typeof x === 'object') return `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${stable(x[k])}`).join(',')}}`;
+  return JSON.stringify(x ?? null);
+}
+
+/** The digest a review pins: sha256 of the canonical JSON of packetRows. Prose around the rows is not covered. */
+export function rowsDigest(db, rec, v, opts = {}) {
+  return sha256(stable(packetRows(db, rec, v, opts)));
+}
+
+function techniqueSection(t) {
+  const out = [`### ${t.name} (\`${t.kc_id}\`)`, ''];
+  out.push(`- **Summary:** ${t.summary || '(none)'}`);
+  out.push(`- **Invariant:** ${t.invariant || '(none)'}`);
+  out.push(`- **Subgoals (rung 3, and the labels in every worked example):** ${t.subgoals.map((s, i) => `${i + 1}. ${s}`).join('  ')}`);
+  out.push(`- **Cues:** ${t.cues.join('; ') || '(none)'}`);
+  out.push(`- **Fails when:** ${t.fails_when.join('; ') || '(none)'}`);
+  out.push(`- **Complexity:** ${t.complexity ? `${t.complexity.time} time, ${t.complexity.space} space` : '(none)'}`);
+  out.push(`- **Misconceptions:** ${t.misconceptions.map((m) => `${m.text} (shows as: ${m.shows_as})`).join('; ') || '(none)'}`);
+  out.push(`- **Leak terms (en / zh):** ${t.leak_terms.en.join(', ') || '-'} / ${t.leak_terms.zh.join('、') || '-'}`);
   out.push('');
   out.push('**Items that target it**', '');
   out.push('| Item | Difficulty | Pool | Worked examples it can be shown |', '|---|---|---|---|');
-  for (const r of rows) out.push(`| ${md(r.title)} (\`${r.slug}\`) | ${r.difficulty} | ${r.pool === 'general' ? 'practice' : 'transfer reserve'} | ${r.examples} |`);
+  for (const r of t.items) out.push(`| ${md(r.title)} (\`${r.slug}\`) | ${r.difficulty} | ${r.pool === 'general' ? 'practice' : 'transfer reserve'} | ${r.examples} |`);
   out.push('');
-  const wes = c.worked_examples || [];
+  const wes = t.worked_examples;
   out.push(`**Curated worked examples (${wes.length})**`, '');
   if (!wes.length) out.push('None. An e0 = 4 entry scaffold falls back to the subgoal skeleton, and rung 4 offers the skeleton again.', '');
   for (const e of wes) {
@@ -140,124 +237,100 @@ function techniqueSection(db, node, rows) {
     out.push(`- **Example:** ${e.example}`);
     out.push(`- **Complexity:** ${e.complexity}`);
     out.push(`- **Invariant here:** ${e.invariant_here}`);
-    if (e.not_for?.length) out.push(`- **Never shown for:** ${e.not_for.map((s) => `\`${s}\``).join(', ')}`);
+    if (e.not_for.length) out.push(`- **Never shown for:** ${e.not_for.map((s) => `\`${s}\``).join(', ')}`);
     if (e.review_note) out.push(`- **Review note:** ${e.review_note}`);
     out.push('', '```python', e.code.replace(/\n+$/, ''), '```', '');
   }
   return out.join('\n');
 }
 
-function itemSection(db, r) {
+function itemSection(r) {
   const out = [`#### ${r.title} (\`${r.slug}\`), ${r.difficulty}, ${r.pool === 'general' ? 'practice' : 'transfer reserve'}`, ''];
   out.push(`- **Rung-1 hint:** ${r.hint || "(none: LeetCode's first hint if it passes the filter, else a fixed prompt)"}`);
-  const xf = transformsFor(db, r.slug);
-  if (xf.length) out.push(`- **Transforms:** ${xf.map((t) => `${t.kc_id} (${t.from_approach} → ${t.to_approach})`).join('; ')}`);
+  if (r.transforms.length) out.push(`- **Transforms:** ${r.transforms.map((t) => `${t.kc_id} (${t.from_approach} → ${t.to_approach})`).join('; ')}`);
   out.push('', '| Approach | Label | Time | Passes | Core nodes | Signature |', '|---|---|---|---|---|---|');
-  for (const a of approachesFor(db, r.slug, { simulation: true })) {
+  for (const a of r.approaches) {
     out.push(`| ${a.approach_id} | ${md(a.label)} | ${md(a.time_bound)} | ${a.passes} | ${a.core_all.join(', ') || '-'} | ${a.signature.join(', ') || '(empty)'} |`);
   }
   out.push('');
   return out.join('\n');
 }
 
-/** The check references' contracts ({id: contract}), from the shipped check-templates.json. */
-export function referenceContracts(catalogDir = CATALOG_DIR) {
-  return Object.fromEntries((readCatalog(catalogDir, null).templates.references || []).map((r) => [r.id, r.contract]));
-}
-
-/** The author's audit packet as Markdown: everything the core shows a learner, except the problem statements. */
-export function corePacket(db, rec, v, { catalogVersion, nowMs = Date.now(), contracts = referenceContracts(), review = null } = {}) {
-  const { core } = rec;
-  const out = [`# Audit packet: ${core.title}`, ''];
-  out.push(`Core \`${rec.id}\`, file sha256 \`${rec.sha.slice(0, 16)}…\`; shipped catalog \`${String(catalogVersion).slice(0, 16)}…\`; written ${new Date(nowMs).toISOString()}.`, '');
-  out.push('You audit this as the **author**, not as the learner: the person who will study with this core should not read the worked examples and hints in advance. If you are both, ask someone else to audit it, or accept that your first attempts will not be cold.', '');
-  out.push(`If no person can audit it, apply the core's model review instead (\`core apply --id ${rec.id} --model-review\`). That records that no person audited the core, and it works only while the review covers exactly this packet.`, '');
-  out.push('## What to check', '');
-  out.push(list([
-    'Each item: its approaches are right, each signature matches how a correct solution is written, and the target technique (the section it sits in) is the one you want taught.',
-    'Each technique: the invariant, the subgoal labels, the cues and the misconceptions are right.',
-    'Each worked example: the code is correct (all were tested against brute force), its subgoal comments fit, and it does not solve an item it may be shown for. `not_for` lists the items it is hidden from; review notes say where the fit is loose.',
-    'Each rung-1 hint names an aspect of the problem, not the technique, a step, or the complexity.',
-    'Each check template: the prompt and its graded key are right.',
-  ]), '');
-  out.push(`When every row is right, record the audit (it marks only this core's items, reserves and templates; the previous overlay is backed up):`, '');
-  out.push('```bash', `node dist/learnctl.js core apply --id ${rec.id} --auditor "<your name>"`, '```', '');
-  out.push(`Add \`--complete\` only if you also checked that every accepted solution of each item uses one of its listed approaches.`, '');
-
-  out.push('## Validation', '');
-  out.push(v.errors.length ? `**${v.errors.length} error(s): \`core apply\` refuses this core.**` : 'No errors.', '');
-  if (v.errors.length) out.push(list(v.errors), '');
-  out.push(`${v.warnings.length} warning(s).`, '');
-  if (v.warnings.length) out.push(list(v.warnings), '');
-
-  const practice = v.rows.filter((r) => r.pool === 'general');
-  const reserve = v.rows.filter((r) => r.pool !== 'general');
-  const techs = new Map();
-  for (const r of v.rows) if (r.node) { if (!techs.has(r.node.kc_id)) techs.set(r.node.kc_id, { node: r.node, rows: [] }); techs.get(r.node.kc_id).rows.push(r); }
-  const nEx = [...techs.values()].reduce((n, t) => n + (t.node.content?.worked_examples || []).length, 0);
-  out.push('## Summary', '');
-  out.push('| Skills | Practice items | Transfer reserves | Techniques | Worked examples | Check templates | Rung-1 hints |', '|---|---|---|---|---|---|---|');
-  out.push(`| ${(core.skills || []).join(', ')} | ${practice.length} | ${reserve.length} | ${techs.size} | ${nEx} | ${(core.templates || []).length} | ${v.rows.filter((r) => r.hint).length} |`, '');
-
+/** The packet's content sections, rendered from packetRows alone (what a review covers). */
+export function renderRows(rows) {
+  const out = [];
   out.push('## Techniques, worked examples and items', '');
-  const bySkill = new Map();
-  for (const t of techs.values()) {
-    const sk = t.node.parent_id?.replace(/^skill\./, '') || '(none)';
-    if (!bySkill.has(sk)) bySkill.set(sk, []);
-    bySkill.get(sk).push(t);
-  }
-  for (const sk of [...(core.skills || []), ...[...bySkill.keys()].filter((s) => !(core.skills || []).includes(s))]) {
-    if (!bySkill.has(sk)) continue;
-    out.push(`## Skill: ${sk}`, '');
-    for (const t of bySkill.get(sk)) {
-      out.push(techniqueSection(db, t.node, t.rows), '');
+  for (const sk of rows.skills) {
+    out.push(`## Skill: ${sk.skill}`, '');
+    for (const t of sk.techniques) {
+      out.push(techniqueSection(t), '');
       out.push('**Item details**', '');
-      for (const r of t.rows) out.push(itemSection(db, r));
+      for (const r of t.item_details) out.push(itemSection(r));
     }
   }
 
   out.push('## Check templates', '');
   out.push('Code grades each check against a reference in `dist/lib/checks/refs.js`. One instance per template is shown, from seed 1; learners get other seeds.', '');
-  const cctx = checkCtx(db);
-  for (const id of core.templates || []) {
-    const t = templateById(db, id);
-    if (!t) continue;
-    const ref = t.grader?.reference || '?';
+  for (const t of rows.templates) {
     out.push(`### ${t.id} (${t.form})`, '');
-    out.push(`- **Nodes:** ${(t.nodes || []).join(', ')}`);
-    out.push(`- **Graded by:** ${t.grader?.kind || '?'} against \`${ref}\`: ${contracts[ref] || '(no contract recorded)'}`);
+    out.push(`- **Nodes:** ${t.nodes.join(', ')}`);
+    out.push(`- **Graded by:** ${t.grader_kind} against \`${t.reference}\`: ${t.contract || '(no contract recorded)'}`);
     out.push(`- **Time box:** ${t.time_box_s ?? '?'} s`, '');
-    let inst = null;
-    try { inst = instantiate(t, 1, cctx); } catch (e) { out.push(`The template does not instantiate: ${e.message}`, ''); }
-    if (inst) {
-      out.push('**Example instance (seed 1), as the learner sees it:**', '', String(inst.prompt).trim(), '');
-      out.push(`**Graded key:** ${inst.display_key}`, '');
+    if (t.instance.error) out.push(`The template does not instantiate: ${t.instance.error}`, '');
+    else {
+      out.push('**Example instance (seed 1), as the learner sees it:**', '', t.instance.prompt, '');
+      out.push(`**Graded key:** ${t.instance.display_key}`, '');
     }
   }
-  out.push('## Attestation', '');
-  out.push(`\`core apply --auditor NAME\` records: "${attestation(rec)}"`, '');
-  out.push(`\`core apply --model-review\` records instead: "${modelReviewStatement(rec)}"`, '');
-  if (review) out.push(reviewSection(rec, review), '');
   return out.join('\n');
 }
 
-export const attestation = (rec) => `I reviewed every item, technique, worked example, rung-1 hint and check template of core ${rec.id} (sha256 ${rec.sha.slice(0, 16)}) in its audit packet, as its author, and found them right.`;
+/** The check references' contracts ({id: contract}), from the shipped check-templates.json. */
+export function referenceContracts(catalogDir = CATALOG_DIR) {
+  return Object.fromEntries((readCatalog(catalogDir).templates.references || []).map((r) => [r.id, r.contract]));
+}
 
-export const modelReviewStatement = (rec) => `No person audited core ${rec.id} (sha256 ${rec.sha.slice(0, 16)}). Models reviewed every row of its audit packet; the review is recorded in catalog/cores/reviews/${rec.id}.json.`;
+/** The review packet as Markdown: everything the core shows a learner, except the problem statements. For reviewers and maintainers; the learner must not read it. */
+export function corePacket(db, rec, v, { catalogVersion, nowMs = Date.now(), contracts = referenceContracts(), review = null } = {}) {
+  const { core } = rec;
+  const out = [`# Review packet: ${core.title}`, ''];
+  out.push(`Core \`${rec.id}\`, file sha256 \`${rec.sha.slice(0, 16)}…\`; shipped catalog \`${String(catalogVersion).slice(0, 16)}…\`; written ${new Date(nowMs).toISOString()}.`, '');
+  out.push('This packet is for the models that review the core and for maintainers. The learner who studies with the core must not read it: it holds every worked example and hint.', '');
+  out.push(`A review covers the content rows below (their digest, \`rows_sha256\`, is pinned in \`catalog/cores/reviews/${rec.id}.json\`). Any change to a row needs a new review before learners get it.`, '');
+  out.push('## What a review checks', '');
+  out.push(list([
+    'Each item: its approaches are right, each signature matches how a correct solution is written, and the target technique (the section it sits in) is the one to teach.',
+    'Each technique: the invariant, the subgoal labels, the cues and the misconceptions are right.',
+    'Each worked example: the code is correct (tested against brute force), its subgoal comments fit, and it does not solve an item it may be shown for. `not_for` lists the items it is hidden from; review notes say where the fit is loose.',
+    'Each rung-1 hint names an aspect of the problem, not the technique, a step, or the complexity.',
+    'Each check template: the prompt and its graded key are right.',
+  ]), '');
 
-/**
- * The digest of what a packet shows: the packet rendered without its timestamp, catalog version and review
- * section. A review or an audit covers a packet; any change to a row it shows changes the digest.
- */
-export function packetDigest(db, rec, v, { contracts = referenceContracts() } = {}) {
-  return sha256(corePacket(db, rec, v, { catalogVersion: '-', nowMs: 0, contracts }));
+  out.push('## Validation', '');
+  out.push(v.errors.length ? `**${v.errors.length} error(s): \`core use\` refuses this core.**` : 'No errors.', '');
+  if (v.errors.length) out.push(list(v.errors), '');
+  out.push(`${v.warnings.length} warning(s).`, '');
+  if (v.warnings.length) out.push(list(v.warnings), '');
+
+  const rows = packetRows(db, rec, v, { contracts });
+  const practice = v.rows.filter((r) => r.pool === 'general');
+  const reserve = v.rows.filter((r) => r.pool !== 'general');
+  const techList = rows.skills.flatMap((s) => s.techniques);
+  const nEx = techList.reduce((n, t) => n + t.worked_examples.length, 0);
+  out.push('## Summary', '');
+  out.push('| Skills | Practice items | Transfer reserves | Techniques | Worked examples | Check templates | Rung-1 hints |', '|---|---|---|---|---|---|---|');
+  out.push(`| ${(core.skills || []).join(', ')} | ${practice.length} | ${reserve.length} | ${techList.length} | ${nEx} | ${(core.templates || []).length} | ${v.rows.filter((r) => r.hint).length} |`, '');
+
+  out.push(renderRows(rows));
+  if (review) out.push(reviewSection(rec, review), '');
+  return out.join('\n');
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /**
- * Whether a model review record may stand in for a person's audit of this core: it names the core, says no
- * person audited it, names its reviewers, and covers exactly the current core file and packet.
+ * Whether a model review record covers this core: it names the core and its reviewers, and pins exactly the current
+ * core file and content rows (`digest` is rowsDigest).
  * @returns {{ok: boolean, problems: string[]}}
  */
 export function reviewStatus(rec, rv, digest) {
@@ -266,13 +339,12 @@ export function reviewStatus(rec, rv, digest) {
   if (!r || typeof r !== 'object') return { ok: false, problems: [`no model review record for core ${rec.id} (catalog/cores/reviews/${rec.id}.json)`] };
   if (r.core !== rec.id) problems.push(`the record is for core ${JSON.stringify(r.core)}, not ${rec.id}`);
   if (r.kind !== 'model_review') problems.push('kind must be "model_review"');
-  if (r.human_audit !== false) problems.push('human_audit must be false: a model review is no person\'s audit');
   if (!Array.isArray(r.reviewers) || !r.reviewers.length || r.reviewers.some((x) => !x || !x.role || !x.model)) problems.push('reviewers must list each reviewer\'s role and model');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.reviewed_on || ''))) problems.push('reviewed_on must be a date (YYYY-MM-DD)');
   if (!HEX64.test(String(r.core_sha256 || ''))) problems.push('core_sha256 must be a sha256');
   else if (r.core_sha256 !== rec.sha) problems.push(`the core file changed since the review (now ${rec.sha.slice(0, 12)}…, reviewed ${r.core_sha256.slice(0, 12)}…)`);
-  if (!HEX64.test(String(r.packet_sha256 || ''))) problems.push('packet_sha256 must be a sha256');
-  else if (r.packet_sha256 !== digest) problems.push(`a row the packet shows changed since the review (packet now ${digest.slice(0, 12)}…, reviewed ${r.packet_sha256.slice(0, 12)}…)`);
+  if (!HEX64.test(String(r.rows_sha256 || ''))) problems.push('rows_sha256 must be a sha256');
+  else if (r.rows_sha256 !== digest) problems.push(`a row the review covers changed since the review (rows now ${digest.slice(0, 12)}…, reviewed ${r.rows_sha256.slice(0, 12)}…)`);
   return { ok: problems.length === 0, problems };
 }
 
@@ -281,7 +353,7 @@ const reviewersText = (r) => (r.reviewers || []).map((x) => `${x.model} (${x.rol
 function reviewSection(rec, { rv, status }) {
   const r = rv.review;
   const out = ['## Model review', ''];
-  out.push(status.ok ? `The model review in \`catalog/cores/reviews/${rec.id}.json\` covers exactly this packet.` : `**The model review in \`catalog/cores/reviews/${rec.id}.json\` does not cover this packet:** ${status.problems.join('; ')}.`, '');
+  out.push(status.ok ? `The model review in \`catalog/cores/reviews/${rec.id}.json\` covers these content rows.` : `**The model review in \`catalog/cores/reviews/${rec.id}.json\` does not cover these content rows:** ${status.problems.join('; ')}.`, '');
   out.push(list([
     `**Reviewed on:** ${r.reviewed_on}`,
     `**Reviewers:** ${reviewersText(r)}`,
@@ -294,40 +366,28 @@ function reviewSection(rec, { rv, status }) {
 }
 
 /**
- * The overlay after the audit of a core: exactly the core's items and reserves and its templates are audited, the
- * catalog flag is set, and `core` records what was attested and the digest of the packet it covers. Edge marks
- * are kept. With `review` (a model review record, for a core no person audited), the auditor names the reviewing
- * models and says no person audited it, and approaches are never marked complete.
+ * Why learnctl study and learn mode may not use the chosen core outside Tier 0 simulation, or null when they may:
+ * a core is chosen, its file is the one chosen, the installed catalog is the shipped one, and the core's model
+ * review covers its rows (catalog install computed that).
  */
-export function coreOverlay(prev, rec, { auditor = null, nowMs, complete = false, review = null, packetSha = null }) {
-  const { core } = rec;
-  const humanAudit = !review;
-  const done = humanAudit && Boolean(complete);
-  const who = humanAudit ? auditor : `model review: ${reviewersText(review.review)}; no person audited it`;
-  const items = {};
-  for (const s of [...core.items, ...(core.transfer_reserve || [])]) items[s] = { audited: true, approaches_complete: done };
-  return {
-    auditor: who,
-    audited_ms: nowMs,
-    catalog_audited: true,
-    items,
-    edges: Array.isArray(prev?.edges) ? prev.edges : [],
-    templates: [...new Set(core.templates || [])].sort(),
-    core: {
-      id: rec.id, sha256: rec.sha, packet_sha256: packetSha, human_audit: humanAudit, auditor: who, audited_ms: nowMs, approaches_complete: done,
-      ...(review ? { review: { file: `catalog/cores/reviews/${rec.id}.json`, sha256: review.sha, reviewed_on: review.review.reviewed_on, reviewers: review.review.reviewers } } : {}),
-      items: core.items.length, transfer_reserve: (core.transfer_reserve || []).length, templates: (core.templates || []).length,
-      statement: humanAudit ? attestation(rec) : modelReviewStatement(rec),
-    },
-  };
+export function coreProblem(db, { catalogDir = CATALOG_DIR } = {}) {
+  const core = pj(db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
+  if (!core) return 'no core is chosen; learnctl core list shows the shipped cores and learnctl core use --id CORE chooses one';
+  const rec = readCore(core.id, path.join(catalogDir, 'cores'));
+  if (!rec) return `core ${core.id} is chosen, but catalog/cores/${core.id}.json is missing`;
+  const st = catalogStatus(db);
+  if (!st || st.catalog_version !== readCatalog(catalogDir).version) return 'the installed catalog is not the shipped one; the next learn start or learnctl study installs it';
+  if (!st.reviewed_cores.includes(core.id)) return `core ${core.id}'s model review does not cover its current rows (learnctl core list says why)`;
+  if (rec.sha !== core.sha256) return `core ${core.id} changed since it was chosen; the next learn start or learnctl study goes on with the new one`;
+  return null;
 }
 
-/** The settings a core sets (settings_changed events, in this order). */
-export function coreSettings(rec, { humanAudit = true, packetSha = null } = {}) {
+/** The settings `core use` records (settings_changed events, in this order). */
+export function coreSettings(rec) {
   const { core } = rec;
   return [
     ['goal_skills', [...core.skills]],
     ['rung1_hints', Object.fromEntries(Object.entries(core.rung1_hints || {}).map(([k, v]) => [k, String(v).trim()]))],
-    ['core', { id: rec.id, sha256: rec.sha, human_audit: humanAudit, ...(packetSha ? { packet_sha256: packetSha } : {}) }],
+    ['core', { id: rec.id, sha256: rec.sha }],
   ];
 }

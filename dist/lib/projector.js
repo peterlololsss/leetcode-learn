@@ -1,13 +1,16 @@
 // Projections: a deterministic function of the event log, the catalog and the params. Each event is
 // applied once, inside the transaction that appended it; `rebuild` replays the whole log and must give
 // the same rows (verified by `learnctl verify`). Time comes only from event ts_ms; no network, no LLM.
-import { computeClose, nextCard, successProb, reattribute } from './evidence.js';
+import { computeClose, nextCard, successProb, reattribute, standingLeaks } from './evidence.js';
+import { episodeEvents } from './events.js';
 import { computeLevel, rank } from './levels.js';
 import { approachesFor, itemRow } from './catalog.js';
 import { DAY_MS, pj, sha256 } from './util.js';
-import { tx } from './db.js';
+import { tx, getMeta, setMeta, isBusy, BUSY_TIMEOUT_MS } from './db.js';
+import { pluginVersion } from './paths.js';
 
-export const PROJECTOR_VERSION = '0.1.0';
+/** Raise it with every change of what the events mean: the log is then replayed once (rebuildIfOutdated). */
+export const PROJECTOR_VERSION = '0.2.0';
 export const PROJECTION_TABLES = ['settings', 'sessions', 'episodes', 'ability', 'skill_state', 'cards', 'item_exposure',
   'hypotheses', 'kc_state', 'learner_link', 'plan_items', 'node_evidence'];
 const CHECK_FORMS_V1 = ['trace', 'classify', 'counterexample'];
@@ -23,7 +26,8 @@ export function project(db, ev, ctx) {
   }
   db.prepare(`INSERT INTO projection_state (id, last_event_id, projector_version, params_hash, catalog_version)
               VALUES (1, ?, ?, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET last_event_id = excluded.last_event_id, projector_version = excluded.projector_version,
+              ON CONFLICT(id) DO UPDATE SET last_event_id = excluded.last_event_id,
+                projector_version = CASE projector_version WHEN excluded.projector_version THEN projector_version ELSE 'mixed' END,
                 params_hash = excluded.params_hash, catalog_version = excluded.catalog_version`)
     .run(ev.event_id, PROJECTOR_VERSION, ctx.paramsHash || '', ev.catalog_version || '');
 }
@@ -62,16 +66,24 @@ H.episode_started = (db, ev, p) => {
       p.interleaved ? 1 : 0, p.unseen_at_start ? 1 : 0, p.item_gap_days ?? null, p.skill_gap_days ?? null, p.e0 || 0, ev.ts_ms, p.time_box_s,
       p.template_id ?? null, p.seed ?? null, p.planned_item_id ?? null, p.lang ?? null, p.goal || 'solve', ev.event_id,
       p.pred?.p ?? null, p.pred?.model_version ?? null, p.eligible_skills ?? 0, p.simulation ? 1 : 0, p.launch_mode === 'in_session' ? 'in_session' : 'isolated');
+  // A resumed problem continues from the help its set-aside attempt had.
+  if (p.carried?.hint_level) db.prepare('UPDATE episodes SET max_hint_rung = ? WHERE episode_id = ?').run(p.carried.hint_level, ev.episode_id);
   if (p.planned_item_id) db.prepare('UPDATE plan_items SET started_episode_id = ? WHERE planned_item_id = ?').run(ev.episode_id, p.planned_item_id);
   if (p.slug) exposure(db, p.slug, 'episode', ev.ts_ms, 1);
 };
 
 H.commitment = (db, ev, p) => {
+  // The opening help waits until the learner asks for it (or was held back): until then it does not count.
+  if (p.opening_help === 'withheld') db.prepare('UPDATE episodes SET e0 = 0 WHERE episode_id = ?').run(ev.episode_id);
   db.prepare(`UPDATE episodes SET confidence_p = ?, phase = 'ATTEMPTING', phase_event_id = ? WHERE episode_id = ? AND phase = 'PRESENTED'`)
     .run(p.verbatim ? p.confidence ?? null : null, ev.event_id, ev.episode_id);
 };
 
 H.hint_given = (db, ev, p) => {
+  if (p.source === 'entry_scaffold') {
+    db.prepare(`UPDATE episodes SET e0 = COALESCE((SELECT json_extract(payload, '$.e0') FROM events INDEXED BY ix_events_episode WHERE episode_id = ? AND type = 'episode_started'), e0)
+                WHERE episode_id = ?`).run(ev.episode_id, ev.episode_id);
+  }
   db.prepare('UPDATE episodes SET max_hint_rung = MAX(max_hint_rung, ?) WHERE episode_id = ?').run(p.rung ?? 0, ev.episode_id);
   for (const s of p.worked_example_slugs || []) exposure(db, s, 'worked_example', ev.ts_ms, 0);
 };
@@ -115,9 +127,8 @@ H.check_answer = (db, ev, p, ctx) => {
   db.prepare(`UPDATE episodes SET phase = 'ANSWERED', check_correct = ?, phase_event_id = ? WHERE episode_id = ?`).run(p.correct ? 1 : 0, ev.event_id, ev.episode_id);
   // The model gave the answer away first: a check-key finding, or any full leak (the H6b judge reports a key
   // stated in words as a full leak of kind 'judge'). No badge, no schedule change.
-  const leaked = db.prepare(`SELECT 1 FROM events WHERE episode_id = ? AND type = 'leak_detected' AND event_id < ?
-                               AND (json_extract(payload, '$.kind') = 'check_key' OR json_extract(payload, '$.severity') = 'full')`).get(ev.episode_id, ev.event_id);
-  if (leaked) return;
+  const leaks = standingLeaks(episodeEvents(db, ev.episode_id, { beforeEventId: ev.event_id }));
+  if (leaks.some((l) => l.payload.kind === 'check_key' || l.payload.severity === 'full')) return;
   const P = ctx.params;
   if (p.correct) {
     for (const n of p.badge_nodes || []) {
@@ -137,12 +148,16 @@ H.check_answer = (db, ev, p, ctx) => {
   }
 };
 
-H.leak_detected = (db, ev, p) => {
-  if (!ev.episode_id || !p.pre_ac) return;
-  db.prepare(`UPDATE episodes SET k_leak = MAX(k_leak, ?), leak_before_ac = MAX(leak_before_ac, ?)
-              WHERE episode_id = ? AND phase NOT IN ('CLOSED','ABANDONED')`)
-    .run(p.k_equiv ?? 0, p.severity === 'full' ? 1 : 0, ev.episode_id);
-};
+/** The stored leak level, from the findings that stand now: a finding or a judge's answer can change it, a close ends that. */
+function storeLeaks(db, ev) {
+  const leaks = standingLeaks(episodeEvents(db, ev.episode_id, { beforeEventId: ev.event_id + 1 })).map((l) => l.payload).filter((p) => p.pre_ac);
+  db.prepare(`UPDATE episodes SET k_leak = ?, leak_before_ac = ? WHERE episode_id = ? AND phase NOT IN ('CLOSED','ABANDONED')`)
+    .run(Math.max(-1, ...leaks.map((p) => p.k_equiv ?? 0)), leaks.some((p) => p.severity === 'full') ? 1 : 0, ev.episode_id);
+}
+
+H.leak_detected = (db, ev, p) => { if (ev.episode_id && p.pre_ac) storeLeaks(db, ev); };
+
+H.model_call = (db, ev, p) => { if (ev.episode_id && p.purpose === 'leak_judge' && p.ok && p.refs) storeLeaks(db, ev); };
 
 H.link_recorded = (db, ev, p) => {
   const ins = db.prepare(`INSERT OR IGNORE INTO learner_link (link_id, from_ref, to_ref, text_event_id, status, created_ms) VALUES (?, ?, ?, ?, ?, ?)`);
@@ -254,10 +269,14 @@ function exposure(db, slug, via, ts, addEpisodes, extra = {}) {
     .run(ts, ts, JSON.stringify([...seen].sort()), addEpisodes, extra.history_status ?? null, extra.history_last_ms ?? null, slug);
 }
 
+/** What computeLevel reads of an episode. A node's whole evidence is read at each of its closes, so not the full rows. */
+const LEVEL_COLUMNS = ['episode_id', 'slug', 'mode', 'started_ms', 'closed_ms', 'outcome', 'provenance', 'evidence_w', 'attested_all', 'timed', 'sanitized',
+  'labels_shown', 'interleaved', 'unseen_at_start', 'eligible_skills', 'item_gap_days', 'simulation'].map((c) => `e.${c}`).join(', ');
+
 /** Recompute one node's level ('skill.<id>' or a laddered kc) from its evidence rows. */
 export function recomputeNode(db, nodeId, ev, ctx) {
   const P = ctx.params;
-  const rows = db.prepare(`SELECT ne.kind AS ne_kind, e.*, i.b_rating, i.pool, i.audited AS item_audited, i.title_leaks_pattern, i.content_leaks_pattern
+  const rows = db.prepare(`SELECT ne.kind AS ne_kind, ${LEVEL_COLUMNS}, i.b_rating, i.pool, i.reviewed AS item_reviewed, i.title_leaks_pattern, i.content_leaks_pattern
                            FROM node_evidence ne JOIN episodes e ON e.episode_id = ne.episode_id LEFT JOIN items i ON i.slug = e.slug
                            WHERE ne.kc_id = ? ORDER BY ne.event_id`).all(nodeId);
   const history = [];
@@ -341,7 +360,7 @@ function scheduleFirstChecks(db, nodes, ev, ctx) {
   for (const t of db.prepare('SELECT form, kc_ids, spec FROM check_template').all()) {
     if (!CHECK_FORMS_V1.includes(t.form)) continue;
     const spec = pj(t.spec, {});
-    if (!spec.audited && !ctx.simulation) continue;
+    if (!spec.reviewed && !ctx.simulation) continue;
     for (const n of pj(t.kc_ids, [])) covered.add(n);
   }
   for (const n of nodes) {
@@ -386,15 +405,89 @@ function updateAbility(db, ep, out, ev, P) {
 
 // ------------------------------------------------------------------ rebuild and checksum
 
-/** Drop every projection and replay the log. */
+/** The `meta` key of the last replay that failed. */
+const FAILED = 'rebuild_failed';
+
+/** Drop every projection and replay the log. When an event cannot be replayed nothing changes, and the error names the event. */
 export function rebuild(db, ctx) {
   tx(db, () => {
     for (const t of PROJECTION_TABLES) db.exec(`DELETE FROM ${t}`);
     db.exec('DELETE FROM projection_state');
     const rows = db.prepare('SELECT * FROM events ORDER BY event_id').all();
-    for (const r of rows) project(db, { ...r, payload: JSON.parse(r.payload) }, ctx);
+    for (const r of rows) {
+      try {
+        project(db, { ...r, payload: JSON.parse(r.payload) }, ctx);
+      } catch (e) {
+        throw new Error(`event ${r.event_id} (${r.type}): ${e.message}`, { cause: e });
+      }
+    }
     db.prepare('UPDATE projection_state SET rebuilt_at_ms = ?, derived_checksum = ? WHERE id = 1').run(ctx.now(), derivedChecksum(db));
+    db.prepare('DELETE FROM meta WHERE key = ?').run(FAILED);
   });
+}
+
+/** Store why a replay failed. The learner was already told of the same failure? Then it stays told. */
+function storeFailure(db, ctx, reason) {
+  const version = pluginVersion();
+  const last = rebuildFailure(db);
+  const told = last?.told && last.version === version && last.reason === reason;
+  setMeta(db, FAILED, JSON.stringify({ version, reason, at_ms: ctx.now(), ...(told ? { told } : {}) }));
+}
+
+const reasonOf = (e) => String(e.message || e).slice(0, 300);
+
+/**
+ * Replay the log inside the caller's transaction, after a change the records must follow (a new catalog). When the log
+ * cannot be replayed the records stay as they were and count as built by another version, and the reason is stored as in
+ * rebuildIfOutdated, so the caller's own change still goes through.
+ * @returns {string|null} why the replay failed
+ */
+export function rebuildOrKeep(db, ctx) {
+  db.exec('SAVEPOINT replay');
+  try {
+    rebuild(db, ctx);
+    db.exec('RELEASE replay');
+    return null;
+  } catch (e) {
+    if (!db.isTransaction) throw e; // SQLite gave up the whole transaction, as on a full disk
+    db.exec('ROLLBACK TO replay; RELEASE replay');
+    db.exec("UPDATE projection_state SET projector_version = 'mixed'");
+    storeFailure(db, ctx, reasonOf(e));
+    return reasonOf(e);
+  }
+}
+
+/** Did another version of the projector build the projections, or apply events to them since ('mixed')? */
+export const outdated = (db) => (db.prepare('SELECT projector_version AS v FROM projection_state').get()?.v ?? PROJECTOR_VERSION) !== PROJECTOR_VERSION;
+
+/** The last replay that failed, until one succeeds: {version, reason, at_ms, told}, or null. */
+export const rebuildFailure = (db) => pj(getMeta(db, FAILED));
+
+/** Learn start tells the learner of a failure once. */
+export const markFailureTold = (db) => setMeta(db, FAILED, JSON.stringify({ ...rebuildFailure(db), told: true }));
+
+/**
+ * Replay the log when another version of the projector built the projections, so that old records follow today's rules.
+ * It never throws: when the replay fails, the old projections stay, the reason is stored (doctor and learn start show it),
+ * and this plugin version does not try again; `learnctl rebuild` always does. While another process writes, perhaps this
+ * very replay, it does not wait: the next open looks again.
+ * @returns {string|null} why the replay failed just now
+ */
+export function rebuildIfOutdated(db, ctx) {
+  const version = pluginVersion();
+  const due = () => outdated(db) && rebuildFailure(db)?.version !== version;
+  try {
+    if (!due()) return null;
+    db.exec('PRAGMA busy_timeout = 0');
+    try {
+      tx(db, () => { if (due()) rebuild(db, ctx); }); // asked again inside: another process may have done it
+    } finally { db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`); }
+    return null;
+  } catch (e) {
+    if (isBusy(e)) return null;
+    try { storeFailure(db, ctx, reasonOf(e)); } catch { /* not even this can be written */ }
+    return reasonOf(e);
+  }
 }
 
 /** sha256 over every projection row, in primary-key order. Incremental == replay is the projector's test. */

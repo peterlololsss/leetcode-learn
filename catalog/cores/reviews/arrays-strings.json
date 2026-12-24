@@ -1,10 +1,9 @@
 {
   "core": "arrays-strings",
   "kind": "model_review",
-  "human_audit": false,
   "reviewed_on": "2026-12-07",
   "core_sha256": "3ee0dc7529ad31a663d598f48d644401f3581de059c3c5ab12b5af565343612e",
-  "packet_sha256": "bf0e81ba4268f6c1d742ae68a14c89429520119d0cd2841e67e6cdd6e0d4bcfd",
+  "rows_sha256": "13708abc6d9d8a2071549ee6b8ee47361b17578b7a6cb3ece5b7001ec762ed44",
   "reviewers": [
     {
       "role": "independent review of every row: round 2 and the final check",
@@ -44,7 +43,8 @@
     "every rung-1 hint passes the tutor's rung-1 rule",
     "community solutions of every item attributed with the plugin's own extractor",
     "check templates instantiated over seeds and their graders probed with valid and invalid answers",
-    "Tier 0 attribution sets re-measured after every extractor or catalog change"
+    "Tier 0 attribution sets re-measured after every extractor or catalog change",
+    "2026-12-10: re-pinned from the rendered-packet digest bf0e81ba4268f6c1 to rows_sha256 13708abc6d9d8a20, after a refactor that renders the packet from packetRows. The packet digest was verified equal to the reviewed one in the same step, so these are the rows that were reviewed. rows_sha256 covers the content rows only (techniques, worked examples, items, approaches, transforms, rung-1 hints, check templates), not the packet prose, summary or validation lines"
   ],
   "findings": {
     "round2_total": 250,

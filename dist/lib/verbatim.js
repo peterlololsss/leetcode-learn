@@ -97,6 +97,45 @@ export function matchLearnerText(text, messages) {
 }
 
 // ---------------------------------------------------------------------------
+// Whole-sentence quotes
+// ---------------------------------------------------------------------------
+
+/** The letters and digits of a text, folded; for a text with none (a lone emoji), its pictographs. */
+export function wordKey(text) {
+  const s = fold(text);
+  const words = s.match(/[\p{L}\p{M}\p{N}]+/gu) || s.match(/\p{Extended_Pictographic}/gu) || [];
+  return words.join('');
+}
+
+/**
+ * Is `asked` one or more complete, consecutive sentences of this learner message? Case, spacing, punctuation,
+ * full-width forms and quote marks are ignored. A sentence ends at . ! ? ; 。 or a line break; a dot inside a number
+ * does not end one. The check proves the words were said, never what they mean.
+ * @param {string} asked
+ * @param {string} message
+ * @returns {{ok: boolean, full: string|null}} full: the complete sentence(s) around a partial quote, null when the
+ *   words are not in the message at all
+ */
+export function wholeSentence(asked, message) {
+  const want = wordKey(asked);
+  if (!want) return { ok: false, full: null };
+  const sentences = [];
+  let end = 0;
+  for (const raw of String(message ?? '').split(/(?<=[!?;！？；。…\n]|(?<!\d)\.|\.(?!\d))/u)) {
+    const key = wordKey(raw);
+    if (key) sentences.push({ raw, start: end, end: end += key.length });
+  }
+  const all = sentences.map((x) => wordKey(x.raw)).join('');
+  let full = null;
+  for (let i = all.indexOf(want); i >= 0; i = all.indexOf(want, i + 1)) {
+    const j = i + want.length;
+    if (sentences.some((x) => x.start === i) && sentences.some((x) => x.end === j)) return { ok: true, full: null };
+    full ??= sentences.filter((x) => x.end > i && x.start < j).map((x) => x.raw).join('').trim();
+  }
+  return { ok: false, full };
+}
+
+// ---------------------------------------------------------------------------
 // Confidence
 // ---------------------------------------------------------------------------
 

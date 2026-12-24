@@ -6,8 +6,9 @@
 // Two kinds of session: a `learnctl study` launch (LEARN_LAUNCH_ID set) and a normal session, where the plugin is
 // inert until the learner types /leetcode-learn:learn (in-session learn mode, bound to the session id).
 import { existsSync } from 'node:fs';
-import { HOOKS, learnCommand } from './lib/hooks.js';
-import { makeCtx, findInSessionLaunch } from './lib/session.js';
+import { HOOKS, learnCommand, otherVersionHome, afterUpdate } from './lib/hooks.js';
+import { HomeError } from './lib/db.js';
+import { makeCtx, findInSessionLaunch, endedByUpdate } from './lib/session.js';
 import { learnHome, homePaths } from './lib/paths.js';
 import { parseLearnCommand, outsideLearnModeDecision, denyOutput } from './lib/inSession.js';
 
@@ -32,7 +33,7 @@ function out(obj) {
 function learnModeOn(input, env) {
   const home = learnHome(env);
   if (!existsSync(homePaths(home).db)) return false;
-  const ctx = makeCtx({ home });
+  const ctx = makeCtx({ home, replay: false, upgrade: false });
   try {
     return findInSessionLaunch(ctx.db, String(input.session_id || ''), { pluginRoot: env.CLAUDE_PLUGIN_ROOT || null, now: ctx.now() }).ok;
   } finally { ctx.close(); }
@@ -80,13 +81,15 @@ async function main() {
   }
   let ctx;
   try {
-    ctx = makeCtx({ home: learnHome(env) });
+    ctx = makeCtx({ home: learnHome(env), replay: false, upgrade: false });
   } catch (e) {
     if (failClosed) out(HOOKS[key](null, input, env));
+    else if (e instanceof HomeError && !env.LEARN_LAUNCH_ID) out(otherVersionHome(key, input, env));
     return;
   }
   try {
-    out(await handler(ctx, input, env));
+    if (!env.LEARN_LAUNCH_ID && key !== 'session-end' && endedByUpdate(ctx.db, String(input.session_id || ''), { pluginRoot: env.CLAUDE_PLUGIN_ROOT, now: ctx.now() })) out(afterUpdate(key, input));
+    else out(await handler(ctx, input, env));
   } finally {
     ctx.close();
   }

@@ -17,7 +17,7 @@ test('the shipped catalog passes R19 and R20', () => {
   assert.doesNotMatch(r.stdout, /ERROR R(19|20)/);
 });
 
-test('R19 and R20 reject a variant without not_for, mislabelled code, an example from a pool, a core item in the wrong pool, and a model review that claims a person\'s audit', () => {
+test('R19 and R20 reject a variant without not_for, mislabelled code, an example from a pool, a core item in the wrong pool, and a model review of the wrong kind', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'll-validator-'));
   try {
     cpSync(CATALOG_DIR, dir, { recursive: true });
@@ -36,7 +36,7 @@ test('R19 and R20 reject a variant without not_for, mislabelled code, an example
     writeFileSync(cp, JSON.stringify(c));
     mkdirSync(path.join(dir, 'cores', 'reviews'), { recursive: true });
     writeFileSync(path.join(dir, 'cores', 'reviews', 'arrays-strings.json'), JSON.stringify({
-      core: 'arrays-strings', kind: 'model_review', human_audit: true, reviewed_on: '2026-11-29', reviewers: [{ role: 'review', model: 'm' }],
+      core: 'arrays-strings', kind: 'person_audit', human_audit: true, reviewed_on: '2026-11-29', reviewers: [{ role: 'review', model: 'm' }],
       core_sha256: '0'.repeat(64), packet_sha256: '0'.repeat(64) }));
     const r = run(dir);
     assert.equal(r.status, 1);
@@ -45,7 +45,7 @@ test('R19 and R20 reject a variant without not_for, mislabelled code, an example
       /ERROR R19 we\.two-pointers-opposite\.1: subgoal comments are not exactly the node's labels/,
       /ERROR R19 we\.stack-matching\.1: valid-parentheses is a general item, so its solution may not be shown/,
       /ERROR R20 cores\/arrays-strings\.json: two-sum is in pool general, not transfer_reserve/,
-      /ERROR R20 cores\/reviews\/arrays-strings\.json: human_audit must be false/,
+      /ERROR R20 cores\/reviews\/arrays-strings\.json: kind must be model_review/,
       /WARN R20 cores\/reviews\/arrays-strings\.json: the core file changed since the review/,
     ]) assert.match(r.stdout, re);
   } finally {

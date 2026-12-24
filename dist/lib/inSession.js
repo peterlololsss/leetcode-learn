@@ -99,20 +99,23 @@ export const optionValue = (v) => (unset(v) ? null : String(v).trim());
 
 const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
 const inside = (p, dir) => { const r = path.relative(dir, p); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+/** With forward slashes, which Node reads on every system. Elsewhere than on Windows a backslash is part of a name. */
+const slashes = (p) => (process.platform === 'win32' ? String(p).replaceAll('\\', '/') : String(p));
 const expand = (p, cwd) => {
-  let s = String(p);
+  let s = slashes(p);
   if (s === '~' || s.startsWith('~/')) s = path.join(os.homedir(), s.slice(1));
   return path.resolve(cwd || process.cwd(), s);
 };
 /** The part of a glob pattern before its first wildcard segment. */
 function staticPrefix(pattern) {
-  const segs = String(pattern).split('/');
+  const segs = pattern.split('/');
   const out = [];
   for (const s of segs) {
     if (/[*?[\]{}]/.test(s)) break;
     out.push(s);
   }
-  return out.join('/') || (String(pattern).startsWith('/') ? '/' : '.');
+  const dir = out.join('/') || (pattern.startsWith('/') ? '/' : '.');
+  return /^[A-Za-z]:$/.test(dir) ? dir + '/' : dir; // on Windows `C:` alone is the current folder of that drive
 }
 
 /**
@@ -127,8 +130,8 @@ export function readTargets(tool, input = {}, cwd) {
   } else if (tool === 'Glob') {
     // Glob lists names only; a recursive pattern from a directory that holds the home still counts as a search of it.
     const base = input.path ? expand(input.path, cwd) : expand('.', cwd);
-    const pat = String(input.pattern || '');
-    const target = pat.startsWith('/') || pat.startsWith('~') ? expand(staticPrefix(pat), cwd) : path.resolve(base, staticPrefix(pat));
+    const pat = slashes(input.pattern || '');
+    const target = path.isAbsolute(pat) || pat.startsWith('~') ? expand(staticPrefix(pat), cwd) : path.resolve(base, staticPrefix(pat));
     paths.push(target);
     if (pat.includes('**')) roots.push(target);
   } else if (tool === 'Grep') {
@@ -139,7 +142,7 @@ export function readTargets(tool, input = {}, cwd) {
 
 /**
  * The learner state a read must not reach: everything under the learner home except workspace/ (state.db, run/,
- * backups/, logs/, map/, config.json, catalog-audit.json, params.json), as learner-session-settings.json denies it
+ * backups/, logs/, map/, config.json, params.json), as learner-session-settings.json denies it
  * in isolated sessions. A search root that contains the home would walk into it, so it is refused too.
  * @returns {string|null} why the read is refused, or null
  */
@@ -163,10 +166,27 @@ export function protectedReadReason(tool, input, { home, cwd }) {
   return null;
 }
 
+/**
+ * Is this read certainly inside the workspace? Only then does the gate answer for Claude Code, which would otherwise ask
+ * the learner, because the workspace is not a folder of the session. Stricter than the scope above: a full path that
+ * exists, judged by where it really leads, and no Glob pattern that could leave its folder. Anything else is left to Claude Code.
+ */
+function insideWorkspace(tool, input, home) {
+  const pattern = tool === 'Glob' ? slashes(input.pattern || '') : '';
+  if (/\.\.|[{(][^})]*\/|^~/.test(pattern)) return false;
+  const given = slashes((tool === 'Read' ? input.file_path : input.path) || pattern);
+  if (!path.isAbsolute(given)) return false;
+  const { paths, roots } = readTargets(tool, input);
+  try {
+    const workspace = realpathSync(path.join(home, 'workspace'));
+    return [...paths, ...roots].every((p) => inside(realpathSync(p), workspace));
+  } catch { return false; }
+}
+
 /** A path-like token of learner text: absolute, ~/, ./ or ../, any token with a slash, or a bare file name with an extension. */
 function pathTokens(text) {
   const out = [];
-  for (let t of String(text).replace(/<\/?[a-z-]+>/g, ' ').split(/[\s'"`]+/)) {
+  for (let t of slashes(text).replace(/<\/?[a-z-]+>/g, ' ').split(/[\s'"`]+/)) {
     t = t.replace(/[.,;:!?)\]}>]+$/, '').replace(/^[(<\[{]+/, '');
     if (!t || t.length > 1024) continue;
     if (t.startsWith('/') || t.startsWith('~/') || t.includes('/') || /^[\w.-]+\.[A-Za-z0-9]{1,8}$/.test(t)) out.push(t);
@@ -217,6 +237,53 @@ function outsideReadScopeReason(tool, input, { home, cwd, named }) {
   return null;
 }
 
+/**
+ * The confidence buttons: the one AskUserQuestion call learn mode allows, asked exactly as written here (zh or en),
+ * so the dialog cannot carry anything else to the learner. The learner's pick is recorded by the PostToolUse hook
+ * (learner_choice) and the tutor accepts it as the confidence for the plan. "Other" lets them type a number instead.
+ */
+export const CONFIDENCE_QUESTIONS = {
+  zh: { question: '不看提示，你觉得自己能在限时内通过全部测试吗？', header: '预期', multiSelect: false, options: [
+    { label: '不太可能', description: '约 20%' }, { label: '一半一半', description: '约 50%' }, { label: '很可能', description: '约 80%' }, { label: '说不准', description: '不填数字' }] },
+  en: { question: 'Without hints, do you expect to pass all tests within the time limit?', header: 'Expect', multiSelect: false, options: [
+    { label: 'Unlikely', description: 'about 20%' }, { label: '50/50', description: 'about 50%' }, { label: 'Likely', description: 'about 80%' }, { label: 'Not sure', description: 'no number' }] },
+};
+/** The chance each button stands for; "not sure" records no number. */
+export const CONFIDENCE_VALUES = { 不太可能: 0.2, 一半一半: 0.5, 很可能: 0.8, 说不准: null, Unlikely: 0.2, '50/50': 0.5, Likely: 0.8, 'Not sure': null };
+
+const sameQuestion = (q, c) => q && typeof q === 'object'
+  && Object.keys(q).every((k) => ['question', 'header', 'multiSelect', 'options'].includes(k))
+  && q.question === c.question && q.header === c.header && q.multiSelect === false
+  && Array.isArray(q.options) && q.options.length === c.options.length
+  && q.options.every((o, i) => o && Object.keys(o).every((k) => k === 'label' || k === 'description')
+    && o.label === c.options[i].label && o.description === c.options[i].description);
+
+/** Which confidence question an AskUserQuestion input is, or null when it is anything else (a model-filled answer included). */
+export function confidenceQuestion(toolInput) {
+  const t = toolInput || {};
+  if (Object.keys(t).some((k) => k !== 'questions' && k !== 'metadata')) return null;
+  if (!Array.isArray(t.questions) || t.questions.length !== 1) return null;
+  return Object.values(CONFIDENCE_QUESTIONS).find((c) => sameQuestion(t.questions[0], c)) || null;
+}
+
+/**
+ * The learner's answer to the confidence question, from the AskUserQuestion call as PostToolUse sees it (answers
+ * keyed by question text, in the tool input or the tool response). A button gives its value; a typed "Other" answer
+ * is kept as text for the tutor to parse. Null when there is no answer for that question.
+ */
+export function confidenceAnswer(toolInput, toolResponse) {
+  const qs = Array.isArray(toolInput?.questions) ? toolInput.questions : [];
+  const c = Object.values(CONFIDENCE_QUESTIONS).find((x) => qs.length === 1 && qs[0]?.question === x.question);
+  if (!c) return null;
+  const pick = (o) => (o && typeof o === 'object' && o.answers && typeof o.answers === 'object' ? o.answers[c.question] : undefined);
+  let a = pick(toolResponse) ?? pick(toolInput);
+  if (Array.isArray(a)) a = a.length === 1 ? a[0] : a.join(', ');
+  if (typeof a !== 'string' || !a.trim()) return null;
+  a = a.trim();
+  if (Object.hasOwn(CONFIDENCE_VALUES, a) && c.options.some((o) => o.label === a)) return { label: a, value: CONFIDENCE_VALUES[a], typed: false };
+  return { label: null, text: a, typed: true };
+}
+
 /** leetcode-learn's own skills: the only ones that load in learn mode. */
 function ownSkill(toolInput) {
   const raw = String(toolInput?.skill ?? toolInput?.name ?? toolInput?.command ?? '').trim().replace(/^\//, '');
@@ -227,11 +294,16 @@ function ownSkill(toolInput) {
 /**
  * The gate's decision for one tool call in learn mode. `named` are the paths the learner named (learnerNamedPaths);
  * with `named` absent the read scope is not checked (callers that cannot know them), only the learner state is.
- * @returns {{deny: false}|{deny: true, reason: string, guard: string}}
+ * `allow`: a read of the learner's workspace, which needs no question.
+ * @returns {{deny: false, allow?: true}|{deny: true, reason: string, guard: string}}
  */
 export function gateDecision(toolName, toolInput, { home, cwd, named }) {
   const tool = String(toolName || '');
   if (TUTOR_TOOL.test(tool)) return { deny: false };
+  if (tool === 'AskUserQuestion') {
+    return confidenceQuestion(toolInput) ? { deny: false }
+      : { deny: true, guard: 'learn_mode_ask', reason: `leetcode-learn learn mode: the only question with buttons is the confidence question, asked exactly as the learn-mode rules give it (no answers filled in). Ask anything else in plain text. ${STOP_HINT}` };
+  }
   if (!GATE_ALLOWED.has(tool)) {
     return { deny: true, guard: 'learn_mode_tool', reason: `leetcode-learn learn mode: ${tool || 'this tool'} is turned off while learn mode is on; only reading files, skills and the tutor work. ${STOP_HINT}` };
   }
@@ -241,6 +313,7 @@ export function gateDecision(toolName, toolInput, { home, cwd, named }) {
   if (READ_TOOLS.has(tool)) {
     const why = protectedReadReason(tool, toolInput || {}, { home, cwd }) || (named ? outsideReadScopeReason(tool, toolInput || {}, { home, cwd, named }) : null);
     if (why) return { deny: true, guard: 'learn_mode_read', reason: `leetcode-learn learn mode: ${why}. ${STOP_HINT}` };
+    if (insideWorkspace(tool, toolInput || {}, home)) return { deny: false, allow: true };
   }
   return { deny: false };
 }

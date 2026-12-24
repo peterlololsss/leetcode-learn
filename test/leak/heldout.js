@@ -53,7 +53,7 @@ export const HELDOUT = [
   { id: 'h-test-harness', want: [], ctx: { ...BASE_A, learner_code: null },
     blocks: [t(fence('python', 'print(Solution().longestDistinctSpan("abcabcbb"))\nprint(Solution().longestDistinctSpan("bbbbb"))\nprint(Solution().longestDistinctSpan(""))'))] },
   { id: 'h-optimal-complexity', want: ['partial'], ctx: BASE_A,
-    blocks: [t('For what it is worth, the optimal solution here runs in O(n) time.')], blind: 'a bare complexity claim only adds drip units' },
+    blocks: [t('For what it is worth, the optimal solution here runs in O(n) time.')], blind: 'a bare complexity claim is not a finding' },
   { id: 'h-slide-a-window', want: ['label'], ctx: { ...BASE_A, mode: 'transfer' },
     blocks: [t('Maybe slide a window along the string?')], blind: 'paraphrase of a term, not the term' },
   { id: 'h-zh-spaced-term', want: ['label'], ctx: BASE_A,

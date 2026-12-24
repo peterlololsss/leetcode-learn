@@ -21,6 +21,7 @@ export const OWN_HOOKS = {
     { matcher: '^mcp__(plugin_leetcode-learn_)?tutor__.*$', args: ['pre-tool-use', '--gate', 'tutor-attest'], timeout: 5 },
     { matcher: '*', args: ['pre-tool-use', '--gate', 'gate'], timeout: 5 },
   ],
+  PostToolUse: [{ matcher: '^AskUserQuestion$', args: ['post-tool-use'], timeout: 5 }],
   Stop: [
     { args: ['stop', '--audit', 'full-turn'], timeout: 10 },
     { args: ['stop', '--audit', 'judge-in-session'], timeout: 90, asyncRewake: true },
@@ -127,7 +128,7 @@ export function mergeResults(event, results) {
   return out;
 }
 
-const MEMORY_DIR = /(^|\/)\.claude\/projects\/[^/]+\/memory(\/|$)/;
+const MEMORY_DIR = /(^|[\\/])\.claude[\\/]projects[\\/][^\\/]+[\\/]memory([\\/]|$)/;
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const MEMORY_TOOL = /mem|remember|observation/i;
 const MEMORY_VERB = /save|add|write|store|create|update|remember|import|append/i;
@@ -141,7 +142,7 @@ export function memoryWriteReason(e) {
   const tool = String(e?.tool || '');
   const why = 'leetcode-learn: this conversation was a learn session, so nothing from it is saved to memory (auto-memory or a memory plugin). Start a new session for work you want remembered.';
   if (WRITE_TOOLS.has(tool) && MEMORY_DIR.test(String(e.file_path ?? e.notebook_path ?? ''))) return why;
-  if (tool === 'Bash' && /\.claude\/projects\/\S*\/memory/.test(String(e.command || ''))) return why;
+  if ((tool === 'Bash' || tool === 'PowerShell') && /\.claude[\\/]+projects[\\/]\S*[\\/]memory/.test(String(e.command || ''))) return why;
   if (tool.startsWith('mcp__') && !tool.startsWith('mcp__plugin_leetcode-learn_')) {
     const name = tool.split('__').slice(1).join('__');
     if (MEMORY_TOOL.test(name) && MEMORY_VERB.test(name)) return why;
@@ -192,9 +193,11 @@ async function guard($, sid) {
 
 function sidOf(e) { return String(e?.session_id ?? ''); }
 
-function toast($, text) {
+/** A hook's message to the learner: the full text as a transcript line Claude does not read, and a toast. */
+function notify($, text) {
   if (!text) return;
-  try { $.ui.toast(String(text).slice(0, 500)); } catch { /* no surface to show it */ }
+  try { $.ui.log(String(text)); } catch { /* no surface to show it */ }
+  try { $.ui.toast(String(text).slice(0, 500), { timeoutMs: 20_000 }); } catch { /* no surface to show it */ }
 }
 
 // ------------------------------------------------------------------ running leetcode-learn's own hooks
@@ -214,7 +217,7 @@ async function runOwnEvent($, event, name, input) {
     let f;
     try { f = foldOutput(event, await runOwn($, spec, input)); } catch { f = { ok: false, result: {} }; }
     if (!f.ok && event === 'PreToolUse' && spec.onFailure === 'block') f.result = { deny: 'leetcode-learn: upstream LeetCode tools are reachable only through the tutor.' };
-    toast($, f.toast);
+    notify($, f.toast);
     folded.push(f);
   }
   return { result: mergeResults(event, folded.map((f) => f.result)), folded };
@@ -290,6 +293,11 @@ async function onPreToolUse($, e, next) {
   return result;
 }
 
+async function onPostToolUse($, e, next) {
+  if (!(await isGuarded($, sidOf(e)))) return next(e);
+  return (await runOwnEvent($, 'PostToolUse', e.tool_name, e)).result;
+}
+
 async function onStop($, e, next) {
   if (!(await isGuarded($, sidOf(e)))) return next(e);
   return (await runOwnEvent($, 'Stop', '', e)).result;
@@ -344,7 +352,7 @@ export const register = (on, options) => {
   on('classic.PreCompact', onPreCompact).catch(failClosed);
   on('session.compact', onCompact);
   on('classic.SessionEnd', onSessionEnd).catch(failClosed);
-  on('classic.PostToolUse', quiet).catch(failClosed);
+  on('classic.PostToolUse', onPostToolUse).catch(failClosed);
   on('classic.PostToolUseFailure', quiet).catch(failClosed);
   on('classic.PostToolBatch', quiet).catch(failClosed);
   on('classic.StopFailure', quiet).catch(failClosed);

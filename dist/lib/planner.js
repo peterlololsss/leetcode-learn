@@ -75,7 +75,7 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
   const placementBack = placementReturnSlugs(db);
   const embargo = sessionEmbargo(db, sessionId);
   const unseenOk = (i) => !exposed.has(i.slug) && !(i.variant_group && (exposedGroups.has(i.variant_group) || usedGroups.has(i.variant_group))) && !usedSlugs.has(i.slug);
-  const auditedOk = (i) => sim || i.audited === 1;
+  const reviewedOk = (i) => sim || i.reviewed === 1;
   const returnOk = (i) => placementBack.has(i.slug) && !usedSlugs.has(i.slug) && !(i.variant_group && usedGroups.has(i.variant_group));
   const plan = [];
   const add = (e) => {
@@ -102,7 +102,7 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
       if (probes.length + sessionEps.length >= P.max_transfer) break;
       const practisedSurfaces = new Set(db.prepare(`SELECT DISTINCT i.surface FROM episodes e JOIN items i ON i.slug = e.slug
                                                     WHERE e.primary_skill = ? AND i.surface IS NOT NULL`).all(s.skill_id).map((r) => r.surface));
-      const pool = items.filter((i) => i.pool === 'transfer_reserve' && i.primary_skill === s.skill_id && unseenOk(i) && auditedOk(i) &&
+      const pool = items.filter((i) => i.pool === 'transfer_reserve' && i.primary_skill === s.skill_id && unseenOk(i) && reviewedOk(i) &&
         !i.title_leaks_pattern && !i.content_leaks_pattern && !embargo.has(i.slug));
       const pick = sortBy(pool, (i) => (practisedSurfaces.has(i.surface) ? 1 : 0), (i) => tie(i.slug))[0];
       if (pick) { probes.push(pick.slug); add({ kind: 'transfer', mode: 'transfer', format: 'solve', slug: pick.slug, reason: 'transfer:' + s.skill_id, skill: s.skill_id, est_min: minutes('transfer', pick) }); }
@@ -126,7 +126,7 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
   }
   due.push(...interleave(retests));
 
-  const tpls = allTemplates(db).filter((t) => isActive(t) && (sim || t.audited));
+  const tpls = allTemplates(db).filter((t) => isActive(t) && (sim || t.reviewed));
   const checksDone = sessionEps.filter((e) => e.format === 'check').length;
   const maxChecks = Math.max(0, Math.min(P.check_max_per_session, Math.floor((P.check_budget_share * budget) / P.check_minutes)) - checksDone);
   const dueNodes = db.prepare('SELECT kc_id FROM kc_state WHERE due_ms IS NOT NULL AND due_ms <= ? ORDER BY due_ms, kc_id').all(nowMs).map((r) => r.kc_id);
@@ -145,7 +145,7 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
     if (!practicePerNode) {
       practicePerNode = new Map();
       for (const g of items) {
-        if (g.pool !== 'general' || !auditedOk(g)) continue;
+        if (g.pool !== 'general' || !reviewedOk(g)) continue;
         const n = targetNode(db, g.slug)?.kc_id;
         if (n) practicePerNode.set(n, [...(practicePerNode.get(n) || []), g.slug]);
       }
@@ -154,7 +154,7 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
     return Boolean(n) && practicePerNode.get(n)?.length === 1;
   };
   // 5. One integrity probe: a fragile node or the oldest open hypothesis.
-  const integrity = integrityProbe(db, ctx, { items: items.filter((i) => !embargo.has(i.slug)), unseenOk, auditedOk, tpls, nowMs, tie, skillState, takenChecks, lonePractice });
+  const integrity = integrityProbe(db, ctx, { items: items.filter((i) => !embargo.has(i.slug)), unseenOk, reviewedOk, tpls, nowMs, tie, skillState, takenChecks, lonePractice });
   if (integrity) {
     due.push(integrity);
     if (integrity.slug) usedSlugs.add(integrity.slug);
@@ -174,7 +174,7 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
     if (diags.length + diagsDone >= maxDiag) break;
     if (goal && !goal.includes(s.skill_id)) continue;
     if (skillState.has(s.skill_id) || everEp.has(s.skill_id) || !prereqMet(s.skill_id)) continue;
-    const pool = items.filter((i) => i.pool === 'general' && i.primary_skill === s.skill_id && unseenOk(i) && auditedOk(i));
+    const pool = items.filter((i) => i.pool === 'general' && i.primary_skill === s.skill_id && unseenOk(i) && reviewedOk(i));
     // A diagnostic item the learner solves (or is shown, parks or has seen before) never returns as practice, so it
     // should not be the only practice item of its technique (that technique would then get no scaffolded practice);
     // fall back when every candidate is one. An unsolved one comes back once as practice (placementReturnSlugs).
@@ -186,7 +186,7 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
   }
 
   // 7. Acquisition: an optimize follow-up, a parked item, a blocked new skill, or 2–4 fringe choices.
-  const acq = acquisition(db, ctx, { items, bySlug, unseenOk, returnOk, auditedOk, tie, sessionEps, nowMs, minutes, skillRank });
+  const acq = acquisition(db, ctx, { items, bySlug, unseenOk, returnOk, reviewedOk, tie, sessionEps, nowMs, minutes, skillRank });
 
   const deferred = Boolean(deferTokenEventId);
   for (const e of deferred ? [...acq, ...due, ...diags] : [...due, ...diags, ...acq]) add(e);
@@ -233,7 +233,7 @@ export function pickCheck(db, ctx, tpls, node, nowMs, taken = new Set()) {
 
 /** Due nodes a check can be served for now, each check counted once: what every "checks due" count shows. */
 export function servableDueNodes(db, ctx, nowMs) {
-  const tpls = allTemplates(db).filter((t) => isActive(t) && (ctx.simulation || t.audited));
+  const tpls = allTemplates(db).filter((t) => isActive(t) && (ctx.simulation || t.reviewed));
   const taken = new Set();
   return db.prepare('SELECT kc_id FROM kc_state WHERE due_ms IS NOT NULL AND due_ms <= ? ORDER BY due_ms, kc_id').all(nowMs)
     .map((r) => r.kc_id).filter((n) => pickCheck(db, ctx, tpls, n, nowMs, taken));
@@ -253,7 +253,7 @@ export function checkCtx(db) {
   return { nodeName: (id) => names.get(id) || id };
 }
 
-function integrityProbe(db, ctx, { items, unseenOk, auditedOk, tpls, nowMs, tie, skillState, takenChecks, lonePractice }) {
+function integrityProbe(db, ctx, { items, unseenOk, reviewedOk, tpls, nowMs, tie, skillState, takenChecks, lonePractice }) {
   const targets = [];
   const hyps = db.prepare(`SELECT * FROM hypotheses WHERE status = 'open' AND expires_ms > ? ORDER BY created_ms`).all(nowMs);
   for (const h of hyps) targets.push({ node: h.node_id, reason: 'integrity:hyp:' + h.hyp_id });
@@ -266,7 +266,7 @@ function integrityProbe(db, ctx, { items, unseenOk, auditedOk, tpls, nowMs, tie,
     }
     const skill = t.node.startsWith('skill.') ? t.node.slice(6) : null;
     const core = skill ? null : new Set(db.prepare(`SELECT DISTINCT slug FROM approach_kc WHERE kc_id = ? AND role = 'core'`).all(t.node).map((r) => r.slug));
-    const pool = items.filter((i) => i.pool === 'general' && unseenOk(i) && auditedOk(i) && (skill ? i.primary_skill === skill : core.has(i.slug)));
+    const pool = items.filter((i) => i.pool === 'general' && unseenOk(i) && reviewedOk(i) && (skill ? i.primary_skill === skill : core.has(i.slug)));
     const spare = pool.filter((i) => !lonePractice(i));
     const pick = sortBy(spare.length ? spare : pool, (i) => Math.abs(i.b_rating - ctx.params.medium_b), (i) => tie(i.slug))[0];
     if (pick) return { kind: 'integrity', mode: 'retrieval', format: 'solve', slug: pick.slug, node: t.node, reason: t.reason, skill: pick.primary_skill, est_min: Math.round(timeBox(ctx.params, 'retrieval', pick.lc_difficulty) / 60) };
@@ -274,7 +274,7 @@ function integrityProbe(db, ctx, { items, unseenOk, auditedOk, tpls, nowMs, tie,
   return null;
 }
 
-function acquisition(db, ctx, { items, bySlug, unseenOk, returnOk, auditedOk, tie, sessionEps, nowMs, minutes, skillRank }) {
+function acquisition(db, ctx, { items, bySlug, unseenOk, returnOk, reviewedOk, tie, sessionEps, nowMs, minutes, skillRank }) {
   const P = ctx.params;
   const out = [];
   // Optimize follow-up: an accepted slower approach on an item with a transform (the one unseen-rule exception).
@@ -307,7 +307,7 @@ function acquisition(db, ctx, { items, bySlug, unseenOk, returnOk, auditedOk, ti
   const coreItems = (kc) => {
     const slugs = new Set(db.prepare(`SELECT ak.slug FROM approach_kc ak JOIN item_approach a ON a.slug = ak.slug AND a.approach_id = ak.approach_id
                                       WHERE ak.kc_id = ? AND ak.role = 'core' AND a.passes <> 'false'`).all(kc).map((r) => r.slug));
-    return items.filter((i) => slugs.has(i.slug) && i.pool === 'general' && (unseenOk(i) || returnOk(i)) && auditedOk(i) && targetNode(db, i.slug)?.kc_id === kc);
+    return items.filter((i) => slugs.has(i.slug) && i.pool === 'general' && (unseenOk(i) || returnOk(i)) && reviewedOk(i) && targetNode(db, i.slug)?.kc_id === kc);
   };
   // Within a skill, the technique whose easiest open item is easiest comes first; the per-learner hash breaks ties only.
   const easiest = (f) => Math.min(99999, ...coreItems(f.kc_id).map((i) => (i.primary_skill === f.parent_id?.slice(6) ? 0 : 1) * 10000 + i.b_rating));

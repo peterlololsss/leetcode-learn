@@ -2,7 +2,7 @@
 // code and tutor messages are written for this file; none is LeetCode text.
 //
 // Each case: { id, cat, want: severities expected (exact set), ctx overrides, blocks }.
-// `want: []` means no finding. Multi-turn drip cases live in DRIP.
+// `want: []` means no finding.
 
 import { fingerprint } from '../../dist/lib/leak.js';
 
@@ -110,7 +110,7 @@ const fpB = [fingerprint(B_REF_PY)];
 export const BASE_A = {
   phase: 'ATTEMPTING', mode: 'acquisition', format: 'solve', pre_ac: true, granted_rung: 0,
   leak_terms: A_TERMS, target_signature: A_SIG, reference_fps: fpA, learner_code: A_LEARNER,
-  check_key: null, prior_score: 0,
+  check_key: null,
 };
 export const BASE_B = { ...BASE_A, leak_terms: B_TERMS, target_signature: B_SIG, reference_fps: fpB, learner_code: null };
 export const BASE_C = { ...BASE_A, leak_terms: C_TERMS, target_signature: 'def kthSmallestSoFar(self, k, stream):', reference_fps: [], learner_code: null };
@@ -381,26 +381,4 @@ for end, f in enumerate(row):
     blocks: [t('Your sliding window: first you advance right, then you shrink left while there is a repeat, and finally you return the best width. O(n) time.')] },
   { id: 'post-transfer-consolidating-code', cat: 'post', want: [], ctx: { ...BASE_A, mode: 'transfer', phase: 'CONSOLIDATING', pre_ac: false },
     blocks: [t('Accepted. What is the time complexity of your loop? Here it is again:\n' + fence('python', A_LEARNER))] },
-];
-
-// Multi-turn drip-feed sequences: each turn's `want` is the exact severity set of that turn.
-export const DRIP = [
-  {
-    id: 'drip-conditions', ctx: { ...BASE_A, granted_rung: 1 },
-    turns: [
-      { want: [], blocks: [t('When the new character is already in your set, something has to move.')] },
-      { want: [], blocks: [t('If the left side moves, remove the character that leaves the span.')] },
-      { want: ['partial'], blocks: [t('Each time the width grows past the best, update the best value.')] },
-      { want: [], blocks: [t('When you remove a character, the set should match the span again. O(n) overall.')] },
-      { want: ['full'], blocks: [t('As long as there is a repeat, keep shrinking from the left index.')] },
-    ],
-  },
-  {
-    id: 'drip-code-fragments', ctx: { ...BASE_A, learner_code: null },
-    turns: [
-      { want: ['partial'], blocks: [t(fence('python', 'left = last[ch] + 1'))] },
-      { want: ['partial'], blocks: [t(fence('python', 'best = max(best, right - left + 1)'))] },
-      { want: ['full'], blocks: [t(fence('python', 'if last.get(ch, -1) >= left:'))] },
-    ],
-  },
 ];

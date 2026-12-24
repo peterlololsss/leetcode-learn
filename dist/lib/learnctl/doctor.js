@@ -3,13 +3,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { openDb } from '../db.js';
+import { openDb, requireSchema, HomeError, OldSchemaError } from '../db.js';
 import { pj } from '../util.js';
 import { homePaths, PLUGIN_ROOT } from '../paths.js';
 import { loadParams, paramsHash } from '../params.js';
 import { checkSkills, upstreamHash } from '../integrity.js';
-import { catalogCounts, replayDiff, readConfig, leetServers, cookiePresent, claudeBin } from './ops.js';
-import { readCore, catalogDb, validateCore, packetDigest } from './core.js';
+import { catalogCounts, replayDiff, otherVersion, readConfig, leetServers, cookiePresent, claudeBin } from './ops.js';
+import { readCore, coreProblem } from './core.js';
 import { findPython } from '../attribution.js';
 
 const DAY_MS = 86_400_000;
@@ -27,7 +27,7 @@ export function doctor({ home, env = process.env, now = () => Date.now(), plugin
   add(maj > 22 || (maj === 22 && min >= 13) ? 'PASS' : 'FAIL', 'node', `v${process.versions.node} (need >= 22.13 for node:sqlite)`);
 
   // python3 + ast
-  const py = spawnSync('python3', ['-I', '-c', 'import ast, sys; ast.parse("x = 1"); print(sys.version.split()[0])'], { encoding: 'utf8', timeout: 10_000 });
+  const py = spawnSync(process.platform === 'win32' ? findPython(env) : 'python3', ['-I', '-c', 'import ast, sys; ast.parse("x = 1"); print(sys.version.split()[0])'], { encoding: 'utf8', timeout: 10_000 });
   if (py.error) add('FAIL', 'python3', `not runnable: ${py.error.code || py.error.message}`);
   else if (py.status !== 0) add('FAIL', 'python3', `python3 -I -c "import ast" exited ${py.status}`);
   else {
@@ -50,7 +50,12 @@ export function doctor({ home, env = process.env, now = () => Date.now(), plugin
   }
   if (db) {
     try {
+      requireSchema(db);
       dbChecks(db, { add, paths, now });
+      judgeCheck(db, { add, paths });
+    } catch (e) {
+      if (!(e instanceof HomeError)) throw e;
+      add(e instanceof OldSchemaError ? 'WARN' : 'FAIL', 'database', e.message);
     } finally {
       db.close();
     }
@@ -84,10 +89,10 @@ export function doctor({ home, env = process.env, now = () => Date.now(), plugin
   }
 
   // Cookie (presence only; the value is never read into the report)
-  const c = cookiePresent(env);
-  if (!c.checked) add('WARN', 'cookie', 'keychain not checked (LEARNCTL_NO_KEYCHAIN=1)');
-  else if (c.present) add('PASS', 'cookie', 'a LEETCODE_SESSION entry is stored in the OS keychain (validity: learnctl auth check)');
-  else add('WARN', 'cookie', 'no LEETCODE_SESSION in the OS keychain; run learnctl auth set (simulation works without it)');
+  const c = cookiePresent(env, cfg?.site);
+  if (!c.checked) add('WARN', 'cookie', 'saved sign-in not checked (LEARNCTL_NO_KEYCHAIN=1)');
+  else if (c.present) add('PASS', 'cookie', 'a LeetCode sign-in is saved on this computer (validity: learnctl auth check)');
+  else add('WARN', 'cookie', 'no LeetCode sign-in is saved on this computer; run learnctl auth set (simulation works without it)');
 
   // Other LeetCode MCP servers
   const ls = leetServers(env);
@@ -100,10 +105,12 @@ export function doctor({ home, env = process.env, now = () => Date.now(), plugin
   hooksCheck(pluginRoot, add);
 
   // claude
-  const cl = spawnSync(claudeBin(env), ['--version'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] });
-  if (cl.error) add('WARN', 'claude', `${claudeBin(env)} --version: ${cl.error.code || cl.error.message} (needed for learnctl study)`);
-  else if (cl.status !== 0) add('WARN', 'claude', `${claudeBin(env)} --version exited ${cl.status}`);
-  else add('PASS', 'claude', cl.stdout.trim().split('\n')[0].slice(0, 120));
+  const bin = claudeBin(env);
+  const cl = bin && spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  if (!cl) add('WARN', 'claude', 'program not found; learnctl study and the leak judge start it. Install Claude Code for the terminal, or set LEARNCTL_CLAUDE_BIN to its full path');
+  else if (cl.error) add('WARN', 'claude', `${bin} --version: ${cl.error.code || cl.error.message} (needed for learnctl study and the leak judge)`);
+  else if (cl.status !== 0) add('WARN', 'claude', `${bin} --version exited ${cl.status}`);
+  else add('PASS', 'claude', `${cl.stdout.trim().split('\n')[0].slice(0, 120)} (${bin})`);
 
   return { lines, failed: lines.some((l) => l.level === 'FAIL') };
 }
@@ -114,8 +121,10 @@ function dbChecks(db, { add, paths, now }) {
 
   try {
     const params = loadParams(paths.params);
-    const r = replayDiff(db, { params, paramsHash: paramsHash(params), now });
-    add(r.ok ? 'PASS' : 'FAIL', 'replay', r.ok
+    const other = otherVersion(db);
+    const r = other?.failed ? null : replayDiff(db, { params, paramsHash: paramsHash(params), now });
+    if (other && !r?.ok) add(other.failed ? 'FAIL' : 'WARN', 'replay', other.text);
+    else add(r.ok ? 'PASS' : 'FAIL', 'replay', r.ok
       ? `rebuilt a copy from ${r.events} events; projection checksum ${r.live.slice(0, 12)}… matches`
       : `live ${r.live.slice(0, 12)}… != replay ${r.replay.slice(0, 12)}… over ${r.events} events (run learnctl verify; learnctl rebuild repairs)`);
   } catch (e) {
@@ -126,28 +135,21 @@ function dbChecks(db, { add, paths, now }) {
     const c = catalogCounts(db);
     if (!c.version) add('FAIL', 'catalog', 'no catalog installed; run learnctl catalog build');
     else {
-      const ev = `version ${c.version}; items audited ${c.items_audited}/${c.items}, edges ${c.edges_audited}/${c.edges}, templates ${c.templates_audited}/${c.templates}`;
-      if (c.audited) add('PASS', 'catalog', `${ev}; audited by ${c.auditor || '(unnamed)'}`);
-      else add('WARN', 'catalog', `${ev}; catalog NOT audited: learnctl study refuses it (only --simulation runs)`);
+      const ev = `version ${c.version}; items reviewed ${c.items_reviewed}/${c.items}, edges live ${c.edges_live}/${c.edges}, templates reviewed ${c.templates_reviewed}/${c.templates}`;
+      if (c.reviewed_cores.length) add('PASS', 'catalog', `${ev}; reviewed cores: ${c.reviewed_cores.join(', ')}`);
+      else add('WARN', 'catalog', `${ev}; no shipped core is covered by its model review: learnctl study refuses to start (only --simulation runs)`);
     }
   } catch (e) {
     add('FAIL', 'catalog', e.message);
   }
 
-  // The applied core: the file, and every row its packet shows, must still be what was audited (learnctl core apply).
+  // The chosen core (learnctl core use): its file is unchanged and its model review covers its rows.
   try {
     const applied = pj(db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
     if (applied) {
-      const rec = readCore(applied.id);
-      let drift = null;
-      if (rec && rec.sha === applied.sha256 && applied.packet_sha256) {
-        const { db: shipped } = catalogDb();
-        try { const d = packetDigest(shipped, rec, validateCore(shipped, rec.core)); if (d !== applied.packet_sha256) drift = d; } finally { shipped.close(); }
-      }
-      if (!rec) add('WARN', 'core', `core ${applied.id} is applied, but catalog/cores/${applied.id}.json is missing`);
-      else if (rec.sha !== applied.sha256) add('WARN', 'core', `core ${applied.id} changed since its audit (sha256 ${rec.sha.slice(0, 12)}…, audited ${String(applied.sha256).slice(0, 12)}…): run learnctl core show, review the packet, then learnctl core apply`);
-      else if (drift) add('WARN', 'core', `core ${applied.id}: a row its packet shows changed in the catalog since its audit (packet ${drift.slice(0, 12)}…, audited ${String(applied.packet_sha256).slice(0, 12)}…): run learnctl core show, review the changed rows, then learnctl core apply`);
-      else add('PASS', 'core', `${applied.id}, sha256 ${rec.sha.slice(0, 12)}… as ${applied.human_audit === false ? 'model-reviewed (no person audited it; evidence is provisional)' : 'audited'}`);
+      const problem = coreProblem(db);
+      if (problem) add('WARN', 'core', problem);
+      else add('PASS', 'core', `${applied.id}, sha256 ${String(applied.sha256).slice(0, 12)}…, covered by its model review`);
     }
   } catch (e) {
     add('WARN', 'core', e.message);
@@ -166,6 +168,19 @@ function dbChecks(db, { add, paths, now }) {
   const stale = db.prepare(`SELECT COUNT(*) AS n FROM episodes e WHERE e.phase NOT IN ('CLOSED','ABANDONED')
                             AND NOT EXISTS (SELECT 1 FROM launches l WHERE l.session_id = e.session_id AND l.closed_ms IS NULL AND l.expires_ms > ?)`).get(now()).n;
   add(stale ? 'WARN' : 'PASS', 'sessions', `${open} open launch(es); ${stale} open episode(s) without a live launch${stale ? ' (learnctl finalize --sweep closes them)' : ''}`);
+}
+
+/** How the last leak-judge call ended. Doctor's own environment is not a hook's, so only the record can tell. */
+function judgeCheck(db, { add, paths }) {
+  const cfg = (() => { try { return readConfig(paths); } catch { return null; } })();
+  if (cfg?.leak_judge === false) { add('PASS', 'leak judge', 'turned off in config.json'); return; }
+  const last = db.prepare(`SELECT ts_ms, json_extract(payload, '$.ok') AS ok, json_extract(payload, '$.not_started') AS why FROM events
+                           WHERE type = 'model_call' AND json_extract(payload, '$.purpose') = 'leak_judge' ORDER BY event_id DESC LIMIT 1`).get();
+  if (!last) add('PASS', 'leak judge', 'no calls yet');
+  else {
+    const how = last.ok ? 'gave a verdict' : last.why ? `could not start claude (${last.why}); only the built-in rules checked that turn` : 'gave no verdict; only the built-in rules checked that turn';
+    add(last.ok ? 'PASS' : 'WARN', 'leak judge', `the last call (${new Date(last.ts_ms).toISOString()}) ${how}`);
+  }
 }
 
 function pythonCheck(env, add) {

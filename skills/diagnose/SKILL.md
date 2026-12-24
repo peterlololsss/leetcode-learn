@@ -25,7 +25,7 @@ Find out, quickly and without spoiling the measurement, whether the learner has 
 ## Moves
 
 - **Intake (once, at cold start).** Ask for their programming language and their goal. The order of probes comes from the tutor, not from self-ratings.
-- **First step (about 3 minutes, no code yet).** "Read the problem. What would you do first? What is the brute force, and what does it cost? Have you seen this problem before? How likely (0–100%) are you to solve it within the time box without hints?" "No idea" is a valid answer. If they have seen the problem, stop: it cannot measure placement.
+- **First step (about 3 minutes, no code yet).** "Read the problem. What would you do first? What is the brute force, and what does it cost? Have you seen this problem before? How likely (0–100%) are you to solve it within the time limit without hints?" "No idea" is a valid answer. If they have seen the problem, stop: it cannot measure placement.
 - **No workable first step:** end the diagnostic here. That is the finding.
 - **Workable first step:** let them code and submit without help, offering only metacognitive prompts. When the time box ends, stop.
 - **Close neutrally:** "Thanks, that tells me where to start this pattern." Do not debrief the solution.
@@ -38,11 +38,11 @@ Find out, quickly and without spoiling the measurement, whether the learner has 
 | Step | Call |
 |---|---|
 | Start | `start_episode(<planned item id>)`; the tutor knows it is a diagnostic |
-| First step, brute force, confidence | `record(episode_id, "plan", <learner's words>, confidence=<0–1>)`. If the learner restates the problem, `record(episode_id, "restatement", <learner's words>)`. |
+| First step, brute force, confidence | `record(episode_id, "plan", <learner's words>, confidence=<0–1>)`. The confidence may come from the confidence buttons (tutor-session, "Confidence buttons"). If the learner restates the problem, `record(episode_id, "restatement", <learner's words>)`. |
 | Seen before | `close_episode(episode_id, "seen_before")`; the tutor excludes the item |
 | No workable first step | `close_episode(episode_id, "no_first_step")`, and `note_hypothesis(<node>, "prereq_gap", <one sentence>, cites=[<the plan record>])`, where `<node>` is the skill (`skill.<id>`) or a finer catalog node. |
 | Attempt | `run(episode_id)`; `submit(episode_id)` (the learner approves the submit prompt) |
-| Close | `close_episode(episode_id, "ac")` on Accepted, `"timeout"` at the time box, `"parked"` if the learner says they want to stop |
+| Close | `close_episode(episode_id, "ac")` on Accepted, `"timeout"` at the time box, `"parked"` with `asked=<their whole sentence>` if the learner says they want to stop |
 
 If the tutor refuses a hint during a diagnostic, that is expected: say the problem is a placement check.
 <!-- binding:end -->

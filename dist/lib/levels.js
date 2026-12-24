@@ -14,7 +14,7 @@ function eligible(ep) {
 
 /**
  * @param {Array<{kinds: Set<string>, ep: object}>} history  episodes bearing on the node, in log order;
- *   ep carries the episodes row plus item columns (b_rating, pool, item_audited, title_leaks_pattern, content_leaks_pattern)
+ *   ep carries the episodes row plus item columns (b_rating, pool, item_reviewed, title_leaks_pattern, content_leaks_pattern)
  * @param {object} params
  * @returns {{level, fragile3, n_success, n_fail, consecutive_lapses, learned_at_ms, retained_at_ms, transferable_at_ms,
  *            last_confirmed_ms, first_touched_ms, last_evidence_ms, level_evidence}}
@@ -111,8 +111,8 @@ export function retainedGate(ep, gapDays, params) {
 
 /** A success that counts toward transferable (diagnostic episodes never do). */
 export function transferGate(ep, params) {
-  const auditedRow = ep.item_audited === 1 || ep.simulation === 1;
+  const reviewedRow = ep.item_reviewed === 1 || ep.simulation === 1;
   return ep.mode === 'transfer' && ep.timed === 1 && ep.sanitized === 1 && ep.labels_shown === 0 && ep.interleaved === 1 &&
-    ep.unseen_at_start === 1 && auditedRow && ep.pool === 'transfer_reserve' && !ep.title_leaks_pattern && !ep.content_leaks_pattern &&
+    ep.unseen_at_start === 1 && reviewedRow && ep.pool === 'transfer_reserve' && !ep.title_leaks_pattern && !ep.content_leaks_pattern &&
     (ep.eligible_skills ?? 0) >= params.transferable_min_eligible_skills;
 }

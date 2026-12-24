@@ -1,11 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-
-const ORIGIN = 'https://leetcode.com';
-const LOGIN_URL = ORIGIN + '/accounts/login/';
-const STATUS_URL = ORIGIN + '/graphql/';
+import { chromeInstalls, debuggingAddress, leetCodeSignInPage, startChrome, SITES } from './browser-sign-in.js';
 
 function chromeMessage(socket, signal, subscribe, start = () => {}) {
   return new Promise((resolve, reject) => {
@@ -26,14 +20,10 @@ function chromeMessage(socket, signal, subscribe, start = () => {}) {
   });
 }
 
-export async function connectChromeForRecovery({ signal }) {
-  const activePort = path.join(os.homedir(), 'Library/Application Support/Google/Chrome/DevToolsActivePort');
-  const [port, route] = (await readFile(activePort, { encoding: 'ascii', signal })).trim().split(/\r?\n/);
-  if (!/^\d{1,5}$/.test(port) || +port < 1 || +port > 65535 ||
-      !/^\/devtools\/browser(?:\/[\w-]+)?$/.test(route)) throw new Error('Chrome debugging address unavailable.');
-
+/** Open Chrome's debugging socket. While Chrome asks the learner, this stays pending. */
+export async function openChrome({ port, route }, signal) {
   signal.throwIfAborted();
-  const socket = new WebSocket('ws://localhost:' + port + route);
+  const socket = new WebSocket('ws://127.0.0.1:' + port + route);
   try {
     await chromeMessage(socket, signal, (receive, _fail, options) => socket.addEventListener('open', receive, options));
   } catch (error) {
@@ -58,52 +48,80 @@ export async function connectChromeForRecovery({ signal }) {
   };
 }
 
-function readyPage(value) {
-  try {
-    const url = new URL(value);
-    return url.origin === ORIGIN && !url.pathname.startsWith('/accounts/');
-  } catch { return false; }
+/** Try until Chrome answers, for as long as the request lasts. @returns the connection, 'declined' or 'closed' */
+async function connectToChrome({ installs, start, open, signal, intervalMs, answerMs, closedMs }) {
+  let started = null;
+  while (true) {
+    signal.throwIfAborted();
+    const [install] = installs();
+    let address = null;
+    try { address = debuggingAddress(install); } catch { /* the notice told the learner what to turn on */ }
+    if (address) {
+      const asked = Date.now();
+      try {
+        return await open(address, signal);
+      } catch {
+        signal.throwIfAborted();
+        // The WebSocket API hides why Chrome refused, but nobody answers its question this fast: Chrome is closed (it
+        // leaves the file behind) or has no window. A key press can refuse as fast; then Chrome only asks again.
+        if (Date.now() - asked >= answerMs) return 'declined';
+        if (started === null) {
+          started = Date.now();
+          await start(install);
+        } else if (Date.now() - started >= closedMs) return 'closed';
+      }
+    }
+    await delay(intervalMs, undefined, { signal });
+  }
 }
 
-/** Connect with Chrome's permission UI, then follow only the target created for this request. */
+/**
+ * Connect with Chrome's permission UI, then follow only the target created for this request.
+ * `store` answers 'stored', 'cancelled' or 'store_failed'. `signal` ends the request.
+ * @returns {Promise<'stored'|'cancelled'|'expired'|'declined'|'closed'|'interrupted'|'failed'|'store_failed'>}
+ */
 export async function recoverChromeSignIn({
-  connect = connectChromeForRecovery, isActive, verify, store,
-  signal = AbortSignal.timeout(5 * 60_000), intervalMs = 1000,
+  site, isActive, verify, store, signal,
+  installs = chromeInstalls, start = startChrome, open = openChrome,
+  intervalMs = 1000, answerMs = 1000, closedMs = 30_000,
 }) {
+  const origin = SITES[site];
+  const host = new URL(origin).hostname;
+  const readyPage = (value) => {
+    try {
+      const url = new URL(value);
+      return url.origin === origin && !url.pathname.startsWith('/accounts/');
+    } catch { return false; }
+  };
+  const stopped = () => isActive() ? 'expired' : 'cancelled';
   let chrome;
   try {
-    chrome = await connect({ signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]) });
-  } catch {
-    return 'no_connection';
-  }
-  try {
-    if (signal.aborted || !isActive()) return 'cancelled';
-    const { targetId } = await chrome.send('Target.createTarget', { url: LOGIN_URL, newWindow: true });
+    chrome = await connectToChrome({ installs, start, open, signal, intervalMs, answerMs, closedMs });
+    if (typeof chrome === 'string') return chrome;
+    if (!isActive()) return 'cancelled';
+    const { targetId } = await chrome.send('Target.createTarget', { url: leetCodeSignInPage(site), newWindow: true });
     const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
+    const onSite = async () => readyPage((await chrome.send('Target.getTargetInfo', { targetId })).targetInfo.url);
     let rejected;
     while (!signal.aborted && isActive()) {
-      const { targetInfo } = await chrome.send('Target.getTargetInfo', { targetId });
-      if (readyPage(targetInfo.url)) {
-        const { cookies } = await chrome.send('Network.getCookies', { urls: [STATUS_URL] }, sessionId);
+      if (await onSite()) {
+        const { cookies } = await chrome.send('Network.getCookies', { urls: [origin + '/graphql/'] }, sessionId);
         const matching = cookies.filter(({ name, domain, secure, value }) =>
-          name === 'LEETCODE_SESSION' && (domain === '.leetcode.com' || domain === 'leetcode.com') &&
-          secure && !!value);
+          name === 'LEETCODE_SESSION' && (domain === '.' + host || domain === host) && secure && !!value);
         const credential = matching.length === 1 ? matching[0].value : null;
         if (credential && credential !== rejected) {
-          if (await verify(credential)) {
-            const current = await chrome.send('Target.getTargetInfo', { targetId });
-            if (signal.aborted || !isActive() || !readyPage(current.targetInfo.url)) return 'cancelled';
-            return await store(credential) ? 'stored' : 'cancelled';
-          }
-          rejected = credential;
+          let accepted;
+          try { accepted = await verify(credential); } catch { return signal.aborted ? stopped() : 'failed'; }
+          if (!accepted) rejected = credential;
+          else if (await onSite()) return signal.aborted || !isActive() ? stopped() : await store(credential);
         }
       }
       await delay(intervalMs, undefined, { signal });
     }
-    return signal.aborted ? 'expired' : 'cancelled';
+    return stopped();
   } catch {
-    return signal.aborted ? 'expired' : 'unavailable';
+    return signal.aborted ? stopped() : 'interrupted';
   } finally {
-    chrome.close();
+    if (typeof chrome === 'object') chrome.close();
   }
 }

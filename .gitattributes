@@ -1,0 +1,2 @@
+# The skills and the catalog are checked by hash, so a checkout must not rewrite line endings (Git for Windows does by default).
+* -text

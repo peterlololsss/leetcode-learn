@@ -2,15 +2,15 @@
 
 The catalog is the shared, curated **domain model**. It ships with the plugin. `learnctl catalog build` loads it into `state.db` and versions it by the sha256 of its files.
 
-It describes the domain only and **never holds learner state**. The learner's personal map is computed from events on top of it; see [../../../KNOWLEDGE.md](../docs/KNOWLEDGE.md).
+It describes the domain only and **never holds learner state**. The learner's personal map is computed from events on top of it; see [docs/KNOWLEDGE.md](../docs/KNOWLEDGE.md).
 
 | File | Contents |
 |---|---|
 | `kc-graph.json` | areas, nodes (knowledge components, KCs), edges |
 | `items.json` | problems and their *alternative* approaches: which nodes each approach exercises (a CbKST skill function, not a one-label Q-matrix) |
 | `check-templates.json` | templates for short, code-graded checks (trace, cost, classify, counterexample) and the reference implementations they rely on |
-| `cores/<id>.json` | trial cores: small, author-audited subsets (§Cores) |
-| `cores/reviews/<id>.json` | a core's model review, applied when no person can audit the core (§Cores) |
+| `cores/<id>.json` | trial cores: small subsets, each with a model review in `cores/reviews/` (§Cores) |
+| `cores/reviews/<id>.json` | a core's model review, the usual way a core is applied (§Cores) |
 | `validate_catalog.py` | stdlib-only validator. Exits 0 only if every ERROR rule passes; prints WARN lines and stats |
 
 ## Node kinds
@@ -55,7 +55,7 @@ Each kind has an id prefix and an allowed set of evidence forms. Evidence forms 
 
 ## Edges
 
-Every edge has `{type, from, to, source, audited}`. `source` is one of `curriculum:<name>`, `expert`, `data` or `llm_proposed`. Rows with `source: llm_proposed` and `audited: false` are inert until a person audits them, the same rule as the Q-matrix.
+Every edge has `{type, from, to, source}`. `source` is one of `curriculum:<name>`, `expert`, `data` or `llm_proposed`. Edges with a published source are live as shipped. Edges with `source: llm_proposed` are inert until a shipped review covers them (none does yet), the same rule as the Q-matrix.
 
 | type | meaning | extra fields | rule |
 |---|---|---|---|
@@ -71,7 +71,7 @@ Every edge has `{type, from, to, source, audited}`. `source` is one of `curricul
 - `statement` and `example` are in the curator's own words.
 - `code` is Python whose comments are `# Subgoal k: <label>`, one per label of the node's `subgoals`, in order.
 - `not_for` lists the items the example must never be shown for: a variant whose code solves them unchanged or after a one-line change, or an item whose answer has a different form (a count where the example stops at its first hit, or the reverse), with the reason in `review_note`.
-- `review_note` is for the auditor and is never shown to the learner.
+- `review_note` is for reviewers and is never shown to the learner.
 
 The tutor shows these in an e0 = 4 entry scaffold (two) and at hint rung 4 (one), and never fetches a solution at run time.
 
@@ -87,8 +87,6 @@ The tutor shows these in an e0 = 4 entry scaffold (two) and at hint rung 4 (one)
   "pool": "general",
   "variant_group": null,
   "verified": false,
-  "audited": false,
-  "approaches_complete": false,
   "approaches": [
     {"id": "brute", "label": "check every substring", "nodes": [{"id": "ds.hash-set", "role": "core"}],
      "time": "O(n^3)", "space": "O(k)", "passes": false, "signature": ["nested_loop", "hash_set"], "skill": null},
@@ -109,7 +107,7 @@ The tutor shows these in an e0 = 4 entry scaffold (two) and at hint rung 4 (one)
 **Conventions used by the seed:**
 - When a technique is core in an approach, its parent skill is listed as core too. This is redundant with crediting a node's skill, but explicit.
 - For R11, a transform counts as covered by an item through that item's `transforms` entries.
-- R7's reachability check ignores audit status; it is a structural check.
+- R7's reachability check ignores review status; it is a structural check.
 - Each data file carries a top-level `audit` object. The seed is `unaudited` and model-drafted: usable for Tier 0 simulation and content review only.
 
 **Approach attribution** (KNOWLEDGE.md §4.1). Code attributes **every judged submission**, AC or not. It uses the file alone; the learner's plan plays no part, so a claim never decides credit:
@@ -118,14 +116,14 @@ The tutor shows these in an e0 = 4 entry scaffold (two) and at hint rung 4 (one)
 3. Attribute by the size of `sig_ok`:
    - **one approach:** that approach;
    - **several:** credit only the intersection of their core nodes;
-   - **none:** `UNKNOWN`, which credits **nothing**. The one exception is an item a person has audited as `approaches_complete`; there, credit the intersection over its approaches with `passes ≠ false`.
+   - **none:** `UNKNOWN`, which credits **nothing**.
 
 **Credit:**
 - Ladder credit goes to core nodes of the laddered kinds (technique, ds, transform).
 - At most one **skill** per submission: the approach's explicit `skill`, which must be the skill of one of its core techniques. `skill.*` nodes never appear in approaches.
-- Only audited items (`audited: true`) give credit outside Tier 0 simulation.
+- Outside Tier 0 simulation, only reviewed items give credit: the items of a core whose model review covers them (§Cores).
 
-`verified: true` means only that the slug was found in LeetCode's problem list. It says nothing about the approach mapping, which carries its own `audited` flag.
+`verified: true` means only that the slug was found in LeetCode's problem list. It says nothing about the approach mapping, which a core's model review covers.
 
 **Signature vocabulary.** These are code-checked features of the submitted file; the tutor implements them per language:
 
@@ -169,20 +167,20 @@ Every template names its form, its nodes, a seeded generator (the same seed alwa
 
 ## Cores (`cores/<id>.json`)
 
-A core is a small subset of the catalog for a trial, audited by its author: `{id, title, description, skills, items, transfer_reserve, templates, rung1_hints}`.
+A core is a small subset of the catalog for a trial: `{id, title, description, skills, items, transfer_reserve, templates, rung1_hints}`.
 - `items` are `general` items whose primary skill is a core skill, and `transfer_reserve` holds reserve items.
 - `rung1_hints` maps each item to a rung-1 hint: one aspect of the problem, with no structure or technique name, no step and no complexity.
-- `learnctl core show` validates the core and writes its audit packet. `learnctl core apply` records the author's audit of exactly the core's items, reserves and templates, plus the goal skills and the rung-1 hints.
-- `learnctl core show` also checks what this validator cannot compute: that every core item's target technique has a curated example it may be shown, and that each rung-1 hint passes the tutor's rung-1 rule.
+- `learnctl core show` validates the core and writes its review packet (for reviewers and maintainers, never the learner). It also checks what this validator cannot compute: that every core item's target technique has a curated example it may be shown, and that each rung-1 hint passes the tutor's rung-1 rule.
+- `learnctl core use` chooses the core a learner home studies: it records the goal skills, the rung-1 hints and the core's file hash. Learn mode chooses the built-in core on first start.
 
-**Model review (`cores/reviews/<id>.json`).** When no person can audit a core (for example, the only person is its learner), `learnctl core apply --model-review` applies the core's shipped model review instead of a person's audit. The record has these fields:
-- `core`, `kind: "model_review"` and `human_audit: false`;
+**Model review (`cores/reviews/<id>.json`).** Models wrote the core, and an independent model reviewed every row. The record has these fields:
+- `core` and `kind: "model_review"`;
 - `reviewed_on` (`YYYY-MM-DD`), `reviewers` and `authors` (each `{role, model}`);
 - `core_sha256`: the core file's hash;
-- `packet_sha256`: the digest of the audit packet, rendered without its timestamp, catalog version or review section;
+- `rows_sha256`: the digest of the core's content rows (canonical JSON of what the review packet renders: techniques, worked examples, items, approaches, transforms, rung-1 hints and check templates with their references), without the packet's prose;
 - `checks`, `findings`, `measurements` and `limits`: what was checked, what was found and fixed, and what the review cannot show.
 
-`core apply --model-review` refuses a record unless it covers exactly the current core file and packet, so any change to a row the packet shows needs a new review. The overlay records that no person audited the core and never marks approaches complete. The doctor, `study` and the report say so, and evidence from such a core is provisional.
+**Review coverage.** At catalog install, every core whose record matches the current core file and rows marks its items, reserves and templates reviewed. Any change to a covered row leaves the core uncovered until it is reviewed again, and `learnctl study` and learn mode refuse it outside Tier 0 simulation. The cores and review records are part of the catalog version.
 
 ## Validator rules
 
@@ -231,8 +229,8 @@ Every rule is an ERROR unless marked WARN.
   - `subgoals` equals the node's, and the code parses and carries exactly the node's labels as `# Subgoal k:` comments, in order;
   - the slug is not a `general` or `transfer_reserve` item;
   - a variant of a `transfer_reserve` item (same slug after dropping a `-ii`/`-iii`/`-iv`/`-v` suffix, or the same `variant_group`) is rejected, and a variant of a `general` item must list it in `not_for`.
-- **R20.** Cores: the `id` matches the file name; skills, items and templates exist; items are in the `general` pool and reserves in `transfer_reserve`; nothing is listed twice. A model review names an existing core, has `kind: "model_review"`, `human_audit: false`, reviewers with a role and a model, a date and two sha256 fields. A review whose `core_sha256` no longer matches the core file is a WARN (`core apply --model-review` refuses it); learnctl checks the packet digest.
-- **LIMIT (WARN).** Counted over **live** edges only (not `llm_proposed`-and-unaudited): more than 20 hard `requires`, or more than 12 `encompasses`. The validator prints the live decision edges separately.
+- **R20.** Cores: the `id` matches the file name; skills, items and templates exist; items are in the `general` pool and reserves in `transfer_reserve`; nothing is listed twice. A model review names an existing core, has `kind: "model_review"`, reviewers with a role and a model, a date, and `core_sha256` and `rows_sha256`. A review whose `core_sha256` no longer matches the core file is a WARN (the core is then not covered); learnctl checks the rows digest.
+- **LIMIT (WARN).** Counted over **live** edges only (not `llm_proposed`): more than 20 hard `requires`, or more than 12 `encompasses`. The validator prints the live decision edges separately.
 
 **v1 activation.** v1 code reads evidence for skill, technique, ds and transform nodes only. Checks run in three forms: trace, classify on operation profiles, and counterexample. Checks produce **badges, never levels**. The other kinds' declared forms, and the `cost` templates, are kept for later versions.
 - **Stats.** Counts by kind; edges by type; items by difficulty and pool; coverage per node; and the empty-learner outer fringe (nodes with no hard `requires`).

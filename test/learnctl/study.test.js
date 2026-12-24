@@ -12,13 +12,13 @@ const q = (home, sql, ...p) => {
   try { return db.prepare(sql).all(...p); } finally { db.close(); }
 };
 
-test('study refuses an unaudited catalog without --simulation', () => {
+test('study refuses to start until a core is chosen, except with --simulation', () => {
   const sb = sandbox();
   try {
     initHome(sb);
     const r = sb.run(['study', '--dry-run']);
     assert.equal(r.code, 1);
-    assert.match(r.err, /not audited/);
+    assert.match(r.err, /no core is chosen/);
     assert.match(r.err, /--simulation/);
     assert.equal(q(sb.home, 'SELECT COUNT(*) AS n FROM launches')[0].n, 0);
   } finally {
@@ -29,7 +29,7 @@ test('study refuses an unaudited catalog without --simulation', () => {
 test('study --simulation --dry-run: launch row, read-only copy, mcp.json with only the tutor, absolute settings', () => {
   const sb = sandbox();
   try {
-    initHome(sb);
+    initHome(sb, ['--site', 'cn']);
     const t0 = Date.now();
     const r = sb.run(['study', '--simulation', '--dry-run', '--model', 'test-model']);
     assert.equal(r.code, 0, r.err);
@@ -79,6 +79,7 @@ test('study --simulation --dry-run: launch row, read-only copy, mcp.json with on
     assert.equal(tutor.env.LEARN_LAUNCH_ID, id);
     assert.equal(tutor.env.LEARN_HOME, path.resolve(sb.home));
     assert.equal(tutor.env.TUTOR_UPSTREAM_ENTRY, MOCK, 'simulation uses the mock from the source root');
+    assert.equal(tutor.env.LEETCODE_SITE, 'cn');
     assert.equal(tutor.env.LEETCODE_PREMIUM, 'false');
     assert.equal(tutor.env.LEARNER_LANG, 'python3');
 
@@ -88,7 +89,8 @@ test('study --simulation --dry-run: launch row, read-only copy, mcp.json with on
     const settings = JSON.parse(settingsText);
     const reads = settings.permissions.deny.filter((d) => d.startsWith('Read('));
     assert.ok(reads.length >= 5);
-    const abs = '//' + path.resolve(sb.home).replace(/^\/+/, '');
+    // Claude Code matches C:\Users\a as /c/Users/a.
+    const abs = '//' + path.resolve(sb.home).replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replaceAll(path.sep, '/').replace(/^\/+/, '');
     for (const sub of ['state.db*', 'run/**', 'backups/**', 'logs/**', 'map/**']) assert.ok(reads.includes(`Read(${abs}/${sub})`), sub);
     assert.ok(reads.every((d) => d.startsWith('Read(//') && !d.startsWith('Read(///')));
     assert.ok(settings.permissions.ask.includes('mcp__tutor__submit'));
@@ -126,11 +128,11 @@ test('study passes LEARNCTL_PYTHON to the tutor MCP server, the only LEARNCTL_* 
   }
 });
 
-test('an audited catalog launches without --simulation and pins the configured upstream hash', () => {
+test('a chosen core its review covers launches without --simulation and pins the configured upstream hash', () => {
   const sb = sandbox();
   try {
     initHome(sb);
-    assert.equal(sb.run(['catalog', 'audit', '--auditor', 'Test Auditor', '--catalog']).code, 0);
+    assert.equal(sb.run(['core', 'use', '--id', 'arrays-strings']).code, 0);
     const r = sb.run(['study', '--dry-run']);
     assert.equal(r.code, 0, r.err);
     const plan = JSON.parse(r.out);

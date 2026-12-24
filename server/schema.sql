@@ -33,7 +33,7 @@
 -- Requires SQLite >= 3.38 (JSON functions built in; VACUUM INTO for backups).
 -- =============================================================================
 
-PRAGMA user_version = 3;   -- v2: launches.mode, hook_attestations.launch_id, episodes.launch_mode (in-session learn mode); v3: foreign_context, foreign_scan, assisted_reason 'unaudited_context' (transcript source audit); db.js migrates older files
+PRAGMA user_version = 5;   -- v5: review coverage replaces the audit overlay (reviewed columns, catalog_versions.reviewed_cores); v4: learner_choice (confidence buttons); v2: launches.mode, hook_attestations.launch_id, episodes.launch_mode (in-session learn mode); v3: foreign_context, foreign_scan, assisted_reason 'unaudited_context' (transcript source audit). dist/lib/upgrade.js brings files from v1-v4 to this schema (section 6, UPGRADE)
 
 -- -----------------------------------------------------------------------------
 -- 0. Meta
@@ -43,11 +43,12 @@ CREATE TABLE meta (
   value TEXT NOT NULL
 ) STRICT;
 -- Expected keys:
---   schema_version      '1'
+--   schema_version      the number in PRAGMA user_version, as text
 --   learner_uuid        random UUIDv4 (pseudonymous id; never the LeetCode username)
 --   created_at_ms       integer as text
---   projector_version   semver of the projector code that built the projections
---   params_hash         sha256 of the model-parameter file used by the projector
+--   rebuild_failed      JSON {version, reason, at_ms, told}: the last automatic REBUILD (section 6) that failed; gone after
+--                       one succeeds. `version` is the plugin version, which does not try again
+--   upgraded            JSON {from, backup, at_ms}: an UPGRADE (section 6) that learn start has not told the learner of yet
 --   catalog_version     sha256 of the loaded catalog files
 
 -- -----------------------------------------------------------------------------
@@ -75,28 +76,29 @@ INSERT INTO event_types (type, allowed_sources, evidence_class, enters_mastery, 
  ('run_result',             '["tutor"]',                                          'process',     0, 'judge interpret result; payload: ws_hash, status, custom_input(bool)'),
  ('submission',             '["tutor"]',                                          'outcome',     1, 'judge verdict for the learner workspace file submitted verbatim; payload: ws_hash, verdict, failing_case_digest, runtime_ms, submission_id'),
  ('learner_message',        '["hook:UserPromptSubmit"]',                          'self_report', 0, 'every learner prompt, verbatim, captured by the hook (observed); payload: text, sha256, prompt_id|turn_id. record() and request_hint() verify learner text against these rows'),
- ('hint_requested',         '["hook:UserPromptSubmit"]',                          'process',     0, 'LEARNER INTENT TOKEN written only by the hook from a learner prompt ("hint", ...); consumed by tutor.request_hint; payload: prompt_ref, consumed_by'),
- ('abandon_requested',      '["hook:UserPromptSubmit"]',                          'process',     0, 'LEARNER INTENT TOKEN to park/abandon the open problem ("park this", "I want to stop")'),
+ ('hint_requested',         '["hook:UserPromptSubmit"]',                          'process',     0, 'OLD LOGS ONLY, no longer written (request_hint quotes the learner message itself: asked, ask_event_id). LEARNER INTENT TOKEN written by the hook; payload: prompt_ref, consumed_by'),
+ ('abandon_requested',      '["hook:UserPromptSubmit"]',                          'process',     0, 'OLD LOGS ONLY, no longer written. LEARNER INTENT TOKEN to park/abandon the open problem ("park this", "I want to stop")'),
  ('defer_requested',        '["hook:UserPromptSubmit"]',                          'process',     0, 'LEARNER INTENT TOKEN to skip due items for new material this session ("skip the reviews"); session_plan honors and logs it'),
- ('reveal_requested',       '["hook:UserPromptSubmit"]',                          'process',     0, 'LEARNER INTENT TOKEN for bottom-out ("show me the solution", "I give up"); consumed by tutor.reveal'),
+ ('reveal_requested',       '["hook:UserPromptSubmit"]',                          'process',     0, 'OLD LOGS ONLY, no longer written. LEARNER INTENT TOKEN for bottom-out ("show me the solution", "I give up")'),
  ('hint_given',             '["tutor"]',                                          'process',     1, 'payload: rung (0..4), source(official|rung_spec), sibling_slug (rung 4)'),
  ('reveal',                 '["tutor"]',                                          'process',     1, 'bottom-out (rung 5); payload: topic_id only (no solution text), learner_confirmed'),
  ('explanation',            '["tutor"]',                                          'self_report', 0, 'learner own words, verbatim-matched against learner_message; payload: kind(failure_prediction|self_explanation|restatement), text, verbatim(bool), matched_message_ref'),
  ('recall_answer',          '["tutor"]',                                          'process',     0, 'approach-recall format, SCHEDULING ONLY (never ability or ladder); payload: pattern_id parsed by code from the learner verbatim text via skill lexicons, matched_message_ref, elapsed_s'),
  ('leak_detected',          '["hook:Stop","hook:UserPromptSubmit","tutor","learnctl"]', 'process', 1, 'answer leakage by the agent, or by content from another source (in-session transcript audit); payload: severity(label|partial|full), kind(code|insight|label|item_name), source(deterministic|judge|foreign), detector_version, displayed(bool), features, message_ref, excerpt(<=200 chars; foreign: a descriptor, never the content), origin (foreign only: kind, path|server|command|plugin|type). learnctl writes judge results found by finalize'),
+ ('learner_choice',         '["hook:PostToolUse"]',                              'self_report', 0, 'in-session learn mode: the learner''s pick on the confidence buttons (AskUserQuestion with the fixed confidence question), captured by the PostToolUse hook (observed); payload: kind=confidence, label (the button) or text (typed under Other), value (0-1, or null for not sure), typed, tool_use_id. record(kind=plan) accepts value as the confidence when it is the latest pick since the step began'),
  ('foreign_context',        '["hook:UserPromptSubmit","hook:Stop","tutor","learnctl"]', 'process', 0, 'in-session learn mode transcript audit (DESIGN §3.6.1 layer 2). kind=source: content that reached the model from neither the learner nor leetcode-learn (instruction files, other MCP servers, other hooks, reads outside the workspace, unknown entry types); payload: origin, unit_hash, entry_ref, relevance(unrelated|other_items|name|technique|partial|full), mentioned_slugs, embargo_slugs (no transfer probe or cold re-solve of them for the rest of the session). Never the content itself. kind=unauditable: the transcript could not be read or the start marker was never found; payload: reason, launch_id. Episodes of the session closed after it are assisted(unaudited_context), weight 0'),
  ('review_flag',            '["hook:Stop","learnctl"]',                           'process',     0, 'low-confidence judge suspicion; counted in fidelity audits only; never changes provenance'),
  ('guard_denied',           '["tutor","hook:PreToolUse"]',                        'process',     0, 'a guard refused an action; payload: guard, reason, tool. Fidelity-audit input (e.g. request_hint without a learner token = attempted self-escalation)'),
  ('hypothesis_noted',       '["tutor"]',                                          'model_note',  0, 'unverified, expiring; payload: hyp_id, node_id (skill.<id> or any KC), kind, statement, probe_slug (chosen by the planner, never the model), expires_ms, cites_event_ids'),
  ('hypothesis_resolved',    '["tutor","learnctl"]',                               'model_note',  0, 'payload: hyp_id, status(confirmed|discarded), cites_event_ids'),
- ('episode_closed',         '["tutor","hook:SessionEnd","learnctl"]',               'control',     1, 'payload: reason(ac|answered|revealed|parked|seen_before|no_first_step|timeout|abandoned|session_lost), outcome(solved|solved_unconsolidated|answered|revealed|parked|timeout|abandoned), provenance (computed), k_eff. parked needs an abandon_requested token; abandoned is written only by the clock or finalize (INV-18). Lapses come only from judged outcomes (a failed timed attempt, a timeout, a reveal) in retrieval or transfer mode, or on nodes already learned'),
+ ('episode_closed',         '["tutor","hook:SessionEnd","learnctl"]',               'control',     1, 'payload: reason(ac|answered|revealed|parked|seen_before|no_first_step|timeout|abandoned|session_lost), outcome(solved|solved_unconsolidated|answered|revealed|parked|timeout|abandoned), provenance (computed), k_eff. parked quotes the learner''s request (asked, ask_event_id); once the solution was shown the stored reason is revealed, and a stop after Accepted is stored as ac; abandoned is written only by the clock or finalize (INV-18). Lapses come only from judged outcomes (a failed timed attempt, a timeout, a reveal) in retrieval or transfer mode, or on nodes already learned'),
  ('history_imported',       '["learnctl","tutor"]',                               'process',     0, 'EXPOSURE EXCLUSION AND THE THETA PRIOR MEAN ONLY (no ability updates, never ladder): cold-start import read BY CODE from LeetCode (never relayed by the model); payload: contest{rating,attended}, items[{slug,status,num_submitted,last_submitted_s}]'),
  ('settings_changed',       '["learnctl"]',                               'admin',       0, 'payload: key, value (goal skills, language, desired_retention, session budget, ...)'),
  ('skill_version_changed',  '["learnctl"]',                                       'admin',       0, 'payload: old_hash, new_hash, changed_files'),
  ('catalog_version_changed','["learnctl"]',                                       'admin',       0, 'payload: old_hash, new_hash, diff_summary; triggers full rebuild'),
  ('protocol_drift',         '["hook:SessionStart","learnctl"]',                   'admin',       0, 'materialized skill tree != launch/frozen ref, or protected-block hash mismatch; the session is excluded from study analyses'),
  ('compaction',             '["hook:PreCompact","hook:SessionStart"]',            'control',     0, 'context compaction happened (trigger manual|auto); used for post-compaction fidelity metrics'),
- ('approach_attributed',    '["tutor"]',                                            'outcome',     1, 'computed for EVERY judged submission (AC or not) from the submitted file alone; the learner plan plays no part. payload: submission_ref, slug, extractor_version, features (the full vector over the signature vocabulary, so a catalog change can re-attribute from stored features), approach_id or UNKNOWN, credited_nodes (laddered core nodes; intersection when several approaches match; none on UNKNOWN unless the audited item is approaches_complete), credited_skill (at most one), catalog_version'),
+ ('approach_attributed',    '["tutor"]',                                            'outcome',     1, 'computed for EVERY judged submission (AC or not) from the submitted file alone; the learner plan plays no part. payload: submission_ref, slug, extractor_version, features (the full vector over the signature vocabulary, so a catalog change can re-attribute from stored features), approach_id or UNKNOWN, credited_nodes (laddered core nodes; intersection when several approaches match; none on UNKNOWN), credited_skill (at most one), catalog_version'),
  ('check_answer',           '["tutor"]',                                            'outcome',     1, 'learner answer to a code-graded check (trace|classify|counterexample), verbatim-matched against learner_message; payload: template_id, seed, parsed_answer, graded(bool: only the first parseable answer per instance is graded), correct(bool), grader_version, matched_message_ref, elapsed_s. Checks give badges only: they never change a level'),
  ('link_recorded',          '["tutor"]',                                            'self_report', 0, 'learner-authored link given from memory in CONSOLIDATING; payload: link_id, from_ref, to_refs[] parsed by code from the learner verbatim text through node aliases and item titles, status per link (supported|unsupported, computed from the catalog at record time), matched_message_ref. Never evidence. A named unseen item gets an item_exposure row (seen_via named_in_link)'),
  ('check_dispute',          '["tutor"]',                                            'self_report', 0, 'the learner disputes a check grade (verbatim-matched); audited outside the session; never changes the grade'),
@@ -168,9 +170,7 @@ CREATE TABLE catalog_versions (
   zerotrac_commit TEXT,                                   -- e.g. 'c48a674'
   neetcode_commit TEXT,                                   -- e.g. '5a3c1b2'
   imputation_fit  TEXT CHECK (imputation_fit IS NULL OR json_valid(imputation_fit)), -- coefs, CV RMSE, n
-  audited         INTEGER NOT NULL DEFAULT 0 CHECK (audited IN (0,1)),   -- learnctl study refuses an unaudited catalog except in Tier 0 simulation
-  auditor         TEXT,
-  audited_ms      INTEGER
+  reviewed_cores  TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(reviewed_cores))  -- ids of shipped cores whose model review covers their rows; study needs the chosen core here (except Tier 0 simulation)
 ) STRICT;
 
 CREATE TABLE skills (
@@ -201,8 +201,7 @@ CREATE TABLE items (
   similar_slugs         TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(similar_slugs)),
   variant_group         TEXT,                             -- e.g. 'subsets' for Subsets / Subsets II (near-duplicates)
   surface               TEXT,                             -- story/domain of the statement; transfer items prefer a different surface
-  audited               INTEGER NOT NULL DEFAULT 0 CHECK (audited IN (0,1)),              -- a person checked this item's approach mapping
-  approaches_complete   INTEGER NOT NULL DEFAULT 0 CHECK (approaches_complete IN (0,1)),  -- audited claim: every accepted solution uses a listed approach
+  reviewed              INTEGER NOT NULL DEFAULT 0 CHECK (reviewed IN (0,1)),             -- a shipped model review covers this item's rows (catalog install computes it)
   has_official_hints    INTEGER NOT NULL DEFAULT 0 CHECK (has_official_hints IN (0,1)),
   langs                 TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(langs)),
   pool                  TEXT NOT NULL DEFAULT 'general'
@@ -223,19 +222,18 @@ CREATE TABLE item_skills (
   role        TEXT NOT NULL CHECK (role IN ('primary','secondary')),
   weight      REAL NOT NULL CHECK (weight > 0 AND weight <= 1),   -- primary 1.0, secondary 0.3 (default)
   q_source    TEXT NOT NULL CHECK (q_source IN ('curated_list','lc_tags_auto','human','llm_proposed','approach_derived')),  -- approach_derived: generated from item_approach at catalog build
-  audited     INTEGER NOT NULL DEFAULT 0 CHECK (audited IN (0,1)),
-  audit_note  TEXT,
+  reviewed    INTEGER NOT NULL DEFAULT 0 CHECK (reviewed IN (0,1)),
   PRIMARY KEY (slug, skill_id)
-  -- An LLM-proposed row is inert until a human audits it: v_q below filters it out.
+  -- An LLM-proposed row is inert until a review covers it: v_q below filters it out.
 ) STRICT;
 CREATE UNIQUE INDEX ux_item_one_primary ON item_skills(slug) WHERE role = 'primary';
 CREATE INDEX ix_item_skills_skill ON item_skills(skill_id, role);
 
 -- Usable Q rows (what the projector and planner read).
 CREATE VIEW v_q AS
-  SELECT slug, skill_id, role, weight, q_source, audited
+  SELECT slug, skill_id, role, weight, q_source, reviewed
   FROM item_skills
-  WHERE NOT (q_source = 'llm_proposed' AND audited = 0);
+  WHERE NOT (q_source = 'llm_proposed' AND reviewed = 0);
 
 -- -----------------------------------------------------------------------------
 -- 3b. KNOWLEDGE GRAPH (catalog/kc-graph.json, items.json, check-templates.json).
@@ -259,7 +257,7 @@ CREATE TABLE kc (
 CREATE INDEX ix_kc_parent ON kc(parent_id);
 
 -- Typed edges. DECISION edges (requires with strength='hard'; encompasses) change what code
--- does, so they are capped, audited and shadow-tested. CONTENT edges (requires soft, uses,
+-- does, so they are capped, reviewed and shadow-tested. CONTENT edges (requires soft, uses,
 -- contrasts, cue_for, variant_of) only choose teaching content, contrast checks and the map
 -- layout. No edge ever moves evidence or a ladder level.
 CREATE TABLE kc_edge (
@@ -270,16 +268,17 @@ CREATE TABLE kc_edge (
   weight          REAL CHECK (weight IS NULL OR (weight > 0 AND weight <= 1)),    -- encompasses only
   discriminator   TEXT,                                                           -- contrasts only
   source          TEXT NOT NULL,                          -- 'curriculum:<name>' | 'expert' | 'data' | 'llm_proposed'
-  audited         INTEGER NOT NULL DEFAULT 0 CHECK (audited IN (0,1)),
+  reviewed        INTEGER NOT NULL DEFAULT 0 CHECK (reviewed IN (0,1)),     -- a shipped review covers it (none ships yet)
   PRIMARY KEY (type, from_kc, to_kc),
   CHECK (from_kc <> to_kc),
   CHECK ((type = 'requires') = (strength IS NOT NULL)),
   CHECK ((type = 'encompasses') = (weight IS NOT NULL))
 ) STRICT;
 
--- Usable edges: an LLM-proposed edge is inert until a person audits it (same rule as v_q).
+-- Usable edges: an LLM-proposed edge is inert until a shipped review covers it (same rule as v_q). Edges with a
+-- published source (curriculum:<name>, expert, data) are live as shipped.
 CREATE VIEW v_kc_edge AS
-  SELECT * FROM kc_edge WHERE NOT (source = 'llm_proposed' AND audited = 0);
+  SELECT * FROM kc_edge WHERE NOT (source = 'llm_proposed' AND reviewed = 0);
 
 -- "Introduce A before B" between skills: derived from the hard requires edges between skill nodes,
 -- so the planner and the fringe can never disagree. Never propagates evidence or mastery.
@@ -302,9 +301,9 @@ CREATE TABLE item_approach (
   PRIMARY KEY (slug, approach_id)
 ) STRICT;
 
--- What attribution may use outside Tier 0 simulation: approaches of audited items only.
+-- What attribution may use outside Tier 0 simulation: approaches of reviewed items only.
 CREATE VIEW v_item_approach_live AS
-  SELECT a.* FROM item_approach a JOIN items i ON i.slug = a.slug WHERE i.audited = 1;
+  SELECT a.* FROM item_approach a JOIN items i ON i.slug = a.slug WHERE i.reviewed = 1;
 
 CREATE TABLE approach_kc (
   slug            TEXT NOT NULL,
@@ -343,7 +342,7 @@ CREATE TABLE check_template (
 CREATE TABLE projection_state (
   id                INTEGER PRIMARY KEY CHECK (id = 1),
   last_event_id     INTEGER NOT NULL,
-  projector_version TEXT    NOT NULL,
+  projector_version TEXT    NOT NULL,                      -- semver of the projector code that built the projections; 'mixed' once another version applied an event to them
   params_hash       TEXT    NOT NULL,
   catalog_version   TEXT    NOT NULL,
   rebuilt_at_ms     INTEGER,
@@ -663,18 +662,26 @@ CREATE VIEW v_prequential AS
 --   seed ability/skill_state priors from params; replay SELECT * FROM events ORDER BY event_id;
 --   UPDATE projection_state SET last_event_id=..., projector_version=..., derived_checksum=...;
 --   COMMIT;
---   Triggered automatically when projector_version, params_hash or catalog_version differ
---   from projection_state at open time. Determinism requirements: the projector reads time
+--   Also run by learnctl init and catalog build (when the log cannot be replayed, the new catalog
+--   is installed and the old projections stay, as below), and automatically when learnctl or the tutor
+--   opens the file for writing and projector_version is not the version of the running code.
+--   Hooks and read-only opens leave the old projections as they are. If the automatic rebuild
+--   fails, it is rolled back, the reason goes to meta.rebuild_failed, and the same plugin version
+--   does not try again (learnctl rebuild always does). Determinism requirements: the projector reads time
 --   only from event ts_ms, never calls network or an LLM, and breaks ties with
 --   sha256(learner_uuid || slug).
 --
 -- VERIFY (learnctl verify): rebuild into a temp DB (VACUUM INTO + rebuild) and compare
---   derived_checksum with the live DB; mismatch = projector bug (incremental != replay).
+--   derived_checksum with the live DB. A mismatch is a projector bug (incremental != replay),
+--   unless another version built the projections: then the next automatic REBUILD removes it.
 --
--- MIGRATION: forward-only numbered SQL files; bump PRAGMA user_version.
---   events: additive changes only (new nullable columns); old payloads are read through
---   per-type upcasters keyed by payload_v. Projections: drop + recreate + rebuild.
---   learnctl backs up before every migration.
+-- UPGRADE (dist/lib/upgrade.js; learnctl or the tutor opens a file with a lower user_version):
+--   BEGIN IMMEDIATE; copy the file to backups/state-before-update-<UTC>.db; put every table that is
+--   not a catalog table aside; drop everything; run this file; put the rows back in the columns that
+--   still exist; install today's catalog; REBUILD; close the launches that were open; COMMIT.
+--   So a schema change needs no step of its own while columns are only added or dropped, a new
+--   column has a default, and no CHECK refuses an old row. A change beyond that needs code in upgrade.js.
+--   Hooks do not upgrade. A file with a higher user_version is refused and not changed.
 --
 -- BACKUP: learnctl backup -> VACUUM INTO '$LEARN_HOME/backups/state-<UTC>.db' (consistent
 --   under WAL), plus `events.jsonl` export; keep 7 daily + 4 weekly. Restore = copy file,
@@ -709,9 +716,16 @@ CREATE TABLE launches (
                      -- /leetcode-learn:learn in a normal session, bound to its session_id at once, enforced by hooks only
 ) STRICT;
 
-CREATE TABLE leak_audit_state (                          -- the detector's cumulative per-episode score and how far the transcript was audited
+CREATE TABLE launch_processes (                          -- the Claude Code processes a launch ran in (host-process.js); a home from before it gets it on first use
+  launch_id       TEXT NOT NULL,
+  place           TEXT,                                   -- the computer, and on Linux the container, whose process ids these are
+  pid             INTEGER,                                -- NULL: could not be identified; the launch then counts as running until it expires
+  started         TEXT,                                   -- start time as the system gives it: a process id is used again
+  program         TEXT                                    -- its program file, for the leak judge
+) STRICT;
+
+CREATE TABLE leak_audit_state (                          -- how far the leak audit has read the episode's transcript
   episode_id      TEXT PRIMARY KEY,
-  score           REAL NOT NULL DEFAULT 0,
   audited_until_ms INTEGER NOT NULL DEFAULT 0,
   audited_refs    TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(audited_refs))
 ) STRICT;

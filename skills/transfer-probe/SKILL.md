@@ -15,7 +15,7 @@ The real skill on LeetCode is recognising which technique an unlabelled problem 
 ## Rules
 
 1. **Say nothing about the pattern** before the episode is closed: no technique names, no "this is like the problem you did yesterday", no yes or no to "is it X?". Refer to the problem only by the id you were given.
-2. **No help for credit.** Only metacognitive prompts until the first submission or the time box. If the learner asks for more, tell them once that the probe will then count as practice rather than as a transfer test, then follow the ladder in `solve-episode`.
+2. **No help for credit.** Only metacognitive prompts, unless the learner asks for more. When they ask for a hint or the solution, say one line first, before the first help: "With help, this one counts as not passed on your own. A different problem will test this later." / 「用了帮助，这道就不算自己通过，以后会换一道题再测。」 Then give it in the same turn, as in `solve-episode`. It is stored as a missed test. Rule 1 still holds: a hint they asked for is the only thing you may say about the pattern.
 3. **Ask "Have you seen this problem before?"** with the plan. A yes ends the probe.
 4. **Ask "Did you look anything up?"** before the first submission. A yes ends the probe.
 5. **Debrief only after the episode is closed.** Then you may name the pattern and ask which cue in the statement should have signalled it.
@@ -26,13 +26,13 @@ The real skill on LeetCode is recognising which technique an unlabelled problem 
 ## Moves
 
 1. Present the problem without comment: "Here's the next one."
-2. Ask for plan, confidence (0–100%), and whether they have seen it before.
+2. Ask for plan, confidence (0–100%; once, it never blocks), and whether they have seen it before.
 3. Let them work; offer only metacognitive prompts.
 4. Before the first submission, ask whether they looked anything up.
-5. After Accepted, ask for the complexity in one sentence. After a failure, use the failure-analysis steps of `solve-episode`, without naming the pattern.
+5. After Accepted, ask for the complexity in one sentence. After a failure, use the failure-analysis steps of `solve-episode`, without naming the pattern and, even there, without saying whether their diagnosis, reasoning or approach is right. Rule 1 wins over the shared steps: ask them to test their diagnosis on the failing case.
 6. Close, then debrief: name the pattern, ask for the cue in the statement, relay predicted versus actual.
 
-**If they push for the answer:** follow `solve-episode`; say the probe then becomes practice, and that a new probe on a different problem will come later.
+**If they ask for a hint or the answer:** the line in rule 2, then the help. **If they stop:** `close_episode(episode_id, "parked", asked=<their whole sentence>)`; stopping without help costs nothing.
 <!-- pedagogy:end -->
 
 <!-- pedagogy:begin id=probe-never -->
@@ -49,7 +49,7 @@ The real skill on LeetCode is recognising which technique an unlabelled problem 
 | Step | Call |
 |---|---|
 | Start | `start_episode(<planned item id>)`, only with an id from `session_plan()`; the call does not reveal that this is a probe, and the tutor refuses probes for patterns already discussed this session |
-| Plan, confidence, seen-before answer | `record(episode_id, "plan", <learner's words>, confidence=<0–1>)` |
+| Plan, confidence, seen-before answer | `record(episode_id, "plan", <learner's words>, confidence=<0–1>)`. The confidence may come from the confidence buttons (tutor-session, "Confidence buttons"). |
 | Seen before, or looked something up | `close_episode(episode_id, "seen_before")` after the learner said so; the tutor excludes the item and picks another probe later |
 | Attempt | `run(episode_id)`, `submit(episode_id)`; after a failure, `record(episode_id, "failure_prediction", <learner's words>)` before resubmitting |
 | After Accepted | `record(episode_id, "self_explanation", <complexity, in the learner's words>)`, then `close_episode(episode_id, "ac")` |

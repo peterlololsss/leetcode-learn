@@ -1,5 +1,5 @@
 {
-  "description": "leetcode-learn (Claude Code) hook layer. Two modes. (1) Strict: `learnctl study` launches an isolated session with NO write, shell, web or subagent tools (--tools \"Read,Glob,Grep,Skill\" plus the tutor MCP server and Read-deny rules outside the workspace), so authorship and evidence-store integrity rest on capability removal; every handler first checks INV-21: LEARN_LAUNCH_ID names an open, unexpired launch whose plugin root equals CLAUDE_PLUGIN_ROOT. (2) In-session learn mode, for the plugin installed the standard way: inert until the learner types /leetcode-learn:learn as the first message of a fresh session; UserPromptSubmit then registers an in_session launch bound to that session id (refused once the transcript holds an assistant turn, or when no upstream is configured outside simulation), and while it is open a PreToolUse gate (matcher *) denies every tool except Read, Glob, Grep, Skill (leetcode-learn's skills only), ToolSearch and the plugin tutor's tools, and denies reads outside workspace/ and the paths the learner named; /leetcode-learn:learn stop or SessionEnd closes it. This tier is hook-enforced in a normal session, so its evidence is labelled in_session. The learn guard (modules: learn-guard.js) isolates a learn conversation from every other command hook: from learn start until that conversation ends it answers each classic event without next(e), runs these command hooks itself (OWN_HOOKS mirrors this file; LEARN_VIA_GUARD=1), holds SessionStart context until the first prompt, and denies memory writes; other conversations are untouched. Hooks: SessionStart context injection, UserPromptSubmit learner-voice capture, intent tokens and the learn command, PreToolUse attestation of tutor calls, a fail-closed deny of any direct upstream LeetCode tool and the in-session gate, a Stop-time leak audit over every assistant text block and tool input of the turn (plus the async model judge in learn mode unless config.json sets leak_judge false; isolated launches merge dist/optional-judge.hooks.json instead), PreCompact summary steering, and a SessionEnd finalize spawn. Outside both kinds of launch every handler exits silently, except that H3a still denies direct upstream tools when LEARN_LAUNCH_ID is set but the lookup fails.",
+  "description": "leetcode-learn (Claude Code) hook layer. Two modes. (1) Strict: `learnctl study` launches an isolated session with NO write, shell, web or subagent tools (--tools \"Read,Glob,Grep,Skill\" plus the tutor MCP server and Read-deny rules outside the workspace), so authorship and evidence-store integrity rest on capability removal; every handler first checks INV-21: LEARN_LAUNCH_ID names an open, unexpired launch whose plugin root equals CLAUDE_PLUGIN_ROOT. (2) In-session learn mode, for the plugin installed the standard way: inert until the learner types /leetcode-learn:learn as the first message of a fresh session; UserPromptSubmit then registers an in_session launch bound to that session id (refused once the transcript holds an assistant turn, or when no upstream is configured outside simulation), and while it is open a PreToolUse gate (matcher *) denies every tool except Read, Glob, Grep, Skill (leetcode-learn's skills only), ToolSearch and the plugin tutor's tools, and denies reads outside workspace/ and the paths the learner named; /leetcode-learn:learn stop or SessionEnd closes it. This tier is hook-enforced in a normal session, so its evidence is labelled in_session. The learn guard (modules: learn-guard.js) isolates a learn conversation from every other command hook: from learn start until that conversation ends it answers each classic event without next(e), runs these command hooks itself (OWN_HOOKS mirrors this file; LEARN_VIA_GUARD=1), holds SessionStart context until the first prompt, and denies memory writes; other conversations are untouched. Hooks: SessionStart context injection, UserPromptSubmit learner-voice capture, intent tokens and the learn command, PreToolUse attestation of tutor calls, PostToolUse capture of the learner's pick on the confidence buttons (AskUserQuestion; the gate lets through only the fixed confidence question, with no answers filled in), a fail-closed deny of any direct upstream LeetCode tool and the in-session gate, a Stop-time leak audit over every assistant text block and tool input of the turn (plus the async model judge in learn mode unless config.json sets leak_judge false; isolated launches merge dist/optional-judge.hooks.json instead), PreCompact summary steering, and a SessionEnd finalize spawn. Outside both kinds of launch every handler exits silently, except that H3a still denies direct upstream tools when LEARN_LAUNCH_ID is set but the lookup fails.",
   "modules": [
     "./learn-guard.js"
   ],
@@ -81,6 +81,22 @@
               "pre-tool-use",
               "--gate",
               "gate"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^AskUserQuestion$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/dist/hook.js",
+              "post-tool-use"
             ],
             "timeout": 5
           }

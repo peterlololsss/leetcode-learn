@@ -1,7 +1,7 @@
 {
   "name": "leetcode-learn",
   "displayName": "LeetCode Learn",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Evidence-based LeetCode tutoring: attempt-first episodes, learner-initiated hint ladder, spaced cold re-solves and unlabelled transfer probes, judged through a guarded tutor MCP proxy. Type /leetcode-learn:learn at the start of a fresh session to turn learn mode on (hook-enforced: only reading files and the tutor work until /leetcode-learn:learn stop); `learnctl study` is the strict, isolated mode.",
   "author": {
     "name": "leetcode-learn maintainers"
@@ -28,7 +28,7 @@
     "leetcode_session": {
       "type": "string",
       "title": "LeetCode session cookie",
-      "description": "Optional. Your LEETCODE_SESSION cookie, kept in the secure credential store and passed only into the upstream server's environment. Leave empty to use the one `learnctl auth set` stored in the OS keychain.",
+      "description": "Optional. Used only when no sign-in is saved on this computer, for example without a keyring. Your LEETCODE_SESSION cookie, passed only into the upstream server's environment. Claude Code keeps it: in the system keychain where it supports one, otherwise in a file in your home folder.",
       "sensitive": true,
       "default": ""
     },
@@ -45,7 +45,7 @@
     "browser_reconnect": {
       "type": "boolean",
       "title": "Open Chrome when LeetCode sign-in expires",
-      "description": "On macOS, open one LeetCode sign-in window when Run or Submit needs it. If Chrome asks, click Allow so the tutor can check sign-in in the background.",
+      "description": "Open one LeetCode sign-in window in Chrome when Run or Submit needs it. If Chrome asks, click Allow.",
       "default": true
     },
     "language": {

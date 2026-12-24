@@ -2,7 +2,7 @@
 // and `hook.js` reading hook JSON on stdin.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -12,6 +12,8 @@ import { readCatalog, installCatalog } from '../../dist/lib/catalog.js';
 import { CATALOG_DIR, PLUGIN_ROOT } from '../../dist/lib/paths.js';
 import { uuid } from '../../dist/lib/util.js';
 import { getRefresh } from '../../dist/lib/auth-refresh.js';
+import { upstreamHash } from '../../dist/lib/integrity.js';
+import { fakeSystem } from './fake-system.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const MOCK = path.join(PLUGIN_ROOT, 'test', 'mock', 'leetcode-mock.js');
@@ -30,7 +32,7 @@ function home(simulation = true) {
 test('tutor.js serve: lists its tools and plans a session through the mock upstream', async () => {
   const h = home();
   const client = new StdioClient(process.execPath, [path.join(PLUGIN_ROOT, 'dist', 'tutor.js'), 'serve'], {
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, LEARN_HOME: h.dir, LEARN_LAUNCH_ID: h.launch, TUTOR_UPSTREAM_ENTRY: MOCK, LEARNER_LANG: 'python3' },
+    env: { PATH: process.env.PATH, HOME: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir, LEARN_LAUNCH_ID: h.launch, TUTOR_UPSTREAM_ENTRY: MOCK, LEARNER_LANG: 'python3' },
   });
   try {
     await client.start();
@@ -53,7 +55,7 @@ test('tutor.js serve: lists its tools and plans a session through the mock upstr
 test('tutor.js serve without a valid launch serves only the stub (INV-21)', async () => {
   const h = home();
   const client = new StdioClient(process.execPath, [path.join(PLUGIN_ROOT, 'dist', 'tutor.js'), 'serve'], {
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, LEARN_HOME: h.dir, LEARN_LAUNCH_ID: 'not-a-launch', TUTOR_UPSTREAM_ENTRY: MOCK },
+    env: { PATH: process.env.PATH, HOME: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir, LEARN_LAUNCH_ID: 'not-a-launch', TUTOR_UPSTREAM_ENTRY: MOCK },
   });
   try {
     await client.start();
@@ -65,22 +67,35 @@ test('tutor.js serve without a valid launch serves only the stub (INV-21)', asyn
   }
 });
 
+/** Run learnctl in a terminal, wait for its prompt, then type `value` and Enter. */
+const TERMINAL = `
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0: os.execv(sys.argv[2], sys.argv[2:])
+seen = b''
+sent = False
+while True:
+    try: chunk = os.read(fd, 4096)
+    except OSError: break
+    if not chunk: break
+    seen += chunk
+    if not sent and b'not shown' in seen:
+        os.write(fd, sys.argv[1].encode() + b'\\r')
+        sent = True
+sys.stdout.write(seen.decode())
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+`;
+
 test('recover in the background after either auth refresh or auth set updates the credential', {
-  skip: !['darwin', 'linux'].includes(process.platform), timeout: 15_000,
+  skip: !['darwin', 'linux'].includes(process.platform), timeout: 60_000,
 }, async () => {
   const h = home(false);
-  const cookieFile = path.join(h.dir, 'fixture-cookie');
-  const nextFile = path.join(h.dir, 'fixture-next-cookie');
-  const command = process.platform === 'darwin' ? 'security' : 'secret-tool';
-  writeFileSync(path.join(h.dir, command), [
-    '#!/bin/sh',
-    'case "$1" in',
-    '  add-generic-password|store) cp "' + nextFile + '" "' + cookieFile + '" ;;',
-    '  *) cat "' + cookieFile + '" ;;',
-    'esac',
-  ].join('\n'), { mode: 0o700 });
+  const system = fakeSystem(h.dir);
+  const config = path.join(h.dir, 'config.json');
+  const pinned = JSON.stringify({ upstream_entry: MOCK, upstream_sha256: upstreamHash(MOCK), site: 'global' });
+  writeFileSync(config, pinned);
   const env = {
-    PATH: h.dir + path.delimiter + process.env.PATH, HOME: h.dir, LEARN_HOME: h.dir,
+    ...system.env, LEARN_HOME: h.dir,
     LEARN_LAUNCH_ID: h.launch, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, TUTOR_UPSTREAM_ENTRY: MOCK,
     LEARN_BROWSER_RECONNECT: '0', MOCK_COOKIE_PREFIX: 'fixture-valid-', MOCK_LOG: path.join(h.dir, 'mock.log'),
   };
@@ -100,7 +115,7 @@ test('recover in the background after either auth refresh or auth set updates th
     hook('session-start', { source: 'startup' });
     await client.start();
     for (let n = 1; n <= 2; n++) {
-      writeFileSync(cookieFile, 'fixture-expired-' + n);
+      system.save('fixture-expired-' + n);
       const input = attest('session_plan').hookSpecificOutput.updatedInput;
       const result = await client.callTool('session_plan', input);
       const body = JSON.parse(result.content[0].text);
@@ -110,8 +125,7 @@ test('recover in the background after either auth refresh or auth set updates th
       assert.deepEqual(body.reauth, { state: 'waiting_for_user', request_id: id });
       assert.equal(getRefresh(h.dir, id).state, 'waiting_for_user');
       assert.equal(attest('record').hookSpecificOutput.permissionDecision, 'allow');
-      assert.ok(attest('submit').systemMessage);
-      assert.equal(attest('submit').systemMessage, undefined);
+      for (let i = 0; i < 2; i++) assert.match(attest('submit').systemMessage, /sign in again[^]*auth refresh --request/, 'every blocked call says what to do');
 
       const cliArgs = [path.join(PLUGIN_ROOT, 'dist', 'learnctl.js'), 'auth', 'refresh', '--request', id];
       const cli = (...args) => spawnSync(process.execPath, [...cliArgs, ...args], { env, encoding: 'utf8' });
@@ -121,13 +135,32 @@ test('recover in the background after either auth refresh or auth set updates th
         assert.equal(cli('--status').stdout.trim(), 'later');
         assert.equal(attest('submit').hookSpecificOutput.permissionDecision, 'ask');
       }
-      writeFileSync(nextFile, 'fixture-valid-' + n);
-      const updateArgs = n === 1 ? cliArgs : [cliArgs[0], 'auth', 'set', '--site', 'global'];
-      const local = spawnSync('python3', ['-c', 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))',
-        process.execPath, ...updateArgs], { env, encoding: 'utf8', input: '', timeout: 4000 });
+      const type = (value, args) => spawnSync('python3', ['-c', TERMINAL, value, process.execPath, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+      const shown = [];
+      if (n === 1) {
+        const broken = path.join(h.dir, 'broken', 'index.js');
+        mkdirSync(path.dirname(broken));
+        writeFileSync(broken, 'process.exit(1)');
+        for (const [upstream_entry, upstream_sha256, message] of [
+          [MOCK, upstreamHash(MOCK), /did not accept this sign-in/],
+          [broken, upstreamHash(broken), /could not be checked, so the saved one was not changed/],
+          [MOCK, 'changed', /cannot be checked, so the saved one stays/],
+        ]) {
+          writeFileSync(config, JSON.stringify({ upstream_entry, upstream_sha256, site: 'global' }));
+          const refused = type('fixture-wrong', cliArgs);
+          assert.equal(refused.status, 1, refused.stderr);
+          assert.match(refused.stdout, message);
+          assert.equal(system.saved(), 'fixture-expired-1', 'the old cookie stays');
+          assert.match(cli('--status').stdout, /^(waiting_for_user|later)$/m);
+          shown.push(refused);
+        }
+        writeFileSync(config, pinned);
+      }
+      const local = type('fixture-valid-' + n + 'x'.repeat(2000), n === 1 ? cliArgs : [cliArgs[0], 'auth', 'set', '--site', 'global']);
       assert.equal(local.status, 0, local.stderr || local.stdout);
-      assert.match(local.stdout, /Credential stored|Stored in the OS keychain/);
-      assert.doesNotMatch(local.stdout + local.stderr, /fixture-valid-|fixture-expired-/);
+      assert.match(local.stdout, /Sign-in saved/);
+      assert.equal(system.saved(), 'fixture-valid-' + n + 'x'.repeat(2000), 'a long cookie is saved whole');
+      for (const r of [...shown, local]) assert.doesNotMatch(r.stdout + r.stderr, /fixture-/);
       for (let i = 0; i < 35 && getRefresh(h.dir, id).state !== 'verified'; i++) await delay(100);
       assert.equal(cli('--status').stdout.trim(), 'verified');
       assert.equal(attest('submit').hookSpecificOutput.permissionDecision, 'ask');
@@ -148,7 +181,7 @@ function hook(args, input, env) {
 test('hook.js: silent outside learnctl; upstream tools denied fail-closed inside, even with a bad launch id', () => {
   const h = home();
   try {
-    const base = { PATH: process.env.PATH, HOME: process.env.HOME, LEARN_HOME: h.dir };
+    const base = { PATH: process.env.PATH, HOME: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir };
     let r = hook(['pre-tool-use', '--gate', 'upstream-direct'], { session_id: 's', tool_name: 'mcp__leetcode__submit_solution', tool_input: {} }, base);
     assert.equal(r.status, 0);
     assert.equal(r.out, '', 'outside learnctl the user\'s own servers are theirs');

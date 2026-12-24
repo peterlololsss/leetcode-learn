@@ -1,6 +1,6 @@
 # Trial runbook: the arrays-and-strings core
 
-This runbook sets up and runs a two-week trial of leetcode-learn with one person, on a small part of the catalog that its author has audited. It follows the review in research/11: use the tutor before building more, and fix the novice path's content first.
+This runbook sets up and runs a two-week trial of leetcode-learn with one person, on a small part of the catalog that models wrote and an independent model reviewed. It follows the review in research/11: use the tutor before building more, and fix the novice path's content first.
 
 The trial shows how the tutor behaves with a real learner. It cannot show that the plugin beats a strong prompt with notes: that is DESIGN §5.2's Tier 0, which needs arm B and simulated learners, and it has not been run.
 
@@ -19,26 +19,18 @@ The core is [`catalog/cores/arrays-strings.json`](catalog/cores/arrays-strings.j
 
 Every curated worked example is another problem solved with the technique, with the technique's subgoal labels in the code:
 - its code was tested against a brute-force solution, on hand-picked and random cases (from 85 to several thousand per example);
-- it is shown in e0 = 4 entry scaffolds and at hint rung 4, and never for the item it would solve;
+- it is shown in e0 = 4 entry scaffolds, on the first request for help, and never for the item it would solve;
 - `not_for` lists the items an example is hidden from.
 
-Models wrote these examples and hints. An independent model review then checked every row (see "If no person can audit the core" below), and its findings were fixed. No person has audited the core yet.
+Models wrote these examples and hints. An independent model review then checked every row (see "The model review" below), and its findings were fixed.
 
-## Roles
+## The model review
 
-The **author** audits the core. The **learner** studies with it. The audit packet contains a worked example and a hint for every item, so a learner who reads it first meets no item cold.
+The core ships with its model review, [`catalog/cores/reviews/arrays-strings.json`](catalog/cores/reviews/arrays-strings.json): which models wrote and reviewed the core, what they checked and found, and what a model review cannot show. The record pins the core file and a digest of the core's content rows (`rows_sha256`).
 
-If you are both, ask someone else to audit, or use the model review instead (next section). Do not read the audit packet yourself: it would spoil every item.
+When the catalog is installed, every row a verified review covers is marked reviewed. If any covered row changes (a worked example, a hint, a `not_for` list, a check's reference), the core is no longer covered: `learnctl study` and learn mode refuse it until the core is reviewed again. Tier 0 simulation still runs.
 
-## If no person can audit the core
-
-Checking the core needs someone who can solve its problems. When nobody like that is available, for example when the only person is the learner, apply the core's shipped model review instead of a person's audit:
-
-```bash
-node dist/learnctl.js core apply --id arrays-strings --model-review
-```
-
-The review is recorded in [`catalog/cores/reviews/arrays-strings.json`](catalog/cores/reviews/arrays-strings.json): which models reviewed the core, what they checked and found, and what a model review cannot show. `core apply --model-review` refuses it unless it covers exactly the current core file and audit packet. The overlay, the doctor, `study` and the report all say that no person audited the core, and evidence from the trial is provisional.
+Do not read the review packet (`learnctl core show`) if you study with the core: it holds a worked example and a hint for every item.
 
 During the trial, the learner is the check a model review lacks: note in the trial log every hint that gives too much away, every worked example that confuses you or looks wrong, and every grading you think is wrong.
 
@@ -52,41 +44,30 @@ During the trial, the learner is the check a model review lacks: note in the tri
    bash ../eval/smoke/smoke.sh
    ```
 
-   Run it from `leetcode-learn/`. It prints the four tutor replies, then a report that should show an entry scaffold with two worked examples, the judge's calls and a refused hint.
+   Run it from `leetcode-learn/`. It prints the four tutor replies, then a report that should show an entry scaffold with two worked examples and the judge's calls.
 
-3. **Author** (skip steps 3 and 4 if you use the model review instead): write the audit packet and review every row of it.
-
-   ```bash
-   node dist/learnctl.js core show --id arrays-strings --out core-audit.md
-   ```
-
-   The packet's "What to check" list says what each row needs. Each worked example's review note says where its fit is loose. If a row is wrong, fix the core file or the catalog, run `python3 -I catalog/validate_catalog.py`, and write the packet again.
-
-4. **Author:** record the audit. It marks exactly the core's items, reserves and templates as audited and sets the catalog flag. It also records three settings:
-   - the goal skills;
-   - the rung-1 hints;
-   - the core's file hash.
+3. Choose the core. Learn mode does this by itself on first start; for `learnctl study`, run:
 
    ```bash
-   node dist/learnctl.js core apply --id arrays-strings --auditor "<your name>"
+   node dist/learnctl.js core use --id arrays-strings
    ```
 
-   Add `--complete` only if you also checked that every accepted solution of each item uses one of its listed approaches. The audit is recorded in the overlay `catalog-audit.json` in your learner home, and the previous overlay is backed up.
+   It records three settings: the goal skills, the rung-1 hints and the core's file hash.
 
-5. Check the setup:
+4. Check the setup:5. Check the setup:
 
    ```bash
    node dist/learnctl.js doctor
    ```
 
-   The `core` line must read PASS. It turns to WARN if the core file changes after the audit. Then run `core show` again, review the changed rows, and apply again.
+   The `core` line must read PASS. It turns to WARN if the core file changes after you chose it, or if its review no longer covers its rows.
 
-6. Before day 1, write down what you expect: how many items you will solve without hints, how often you will want to abandon, which skills will be hardest. The end-of-trial read is then a comparison, not a story told afterwards.
+5. Before day 1, write down what you expect: how many items you will solve without hints, how often you will want to abandon, which skills will be hardest. The end-of-trial read is then a comparison, not a story told afterwards.
 
 ## During the trial
 
 - Study with `node dist/learnctl.js study`, in sessions of 30 to 60 minutes, on most days. The first sessions place you with up to two diagnostics per session, which give no hints. Acquisition episodes follow.
-- Write and submit your own code. Ask for hints in your own words. Rung 1 is the core's hint. Rung 4 is a curated worked example. Reveal happens only when you ask for it.
+- Write and submit your own code. Ask for hints in your own words. On a pattern that is new to you the first request brings two solved examples or a step outline. Reveal happens only when you ask for it.
 - Keep a short trial log, one entry per session:
   - what helped;
   - what confused you;
@@ -131,5 +112,6 @@ Read these lines:
 - The trial is one learner with no comparison arm. It can find problems, and it can show the tutor is usable. It cannot show the tutor teaches better than a good prompt.
 - The smoke test runs against the mock server. Day 1 is the first run against live LeetCode, so watch for upstream errors.
 - The leak audit's numbers come from model-written test data, until the labelling in step 2 of the end-of-trial checks.
-- Only the core's 16 techniques have curated worked examples. Outside the core, rung 4 offers the subgoal skeleton again, and rung 1 uses LeetCode's first hint only if it passes the rung-1 rule.
-- With the model review, no person has checked the content. The review record lists what a model review cannot show, including solution spellings that are still attributed UNKNOWN and so earn no credit.
+- The leak audit reads one turn at a time. A solution given in pieces over several messages is not caught and is recorded as an independent solve, so note it in the trial log when you see it.
+- Only the core's 16 techniques have curated worked examples. Outside the core, the opening help is the subgoal skeleton, and rung 1 uses LeetCode's first hint only if it passes the rung-1 rule.
+- The review record lists what a model review cannot show, including solution spellings that are still attributed UNKNOWN and so earn no credit.

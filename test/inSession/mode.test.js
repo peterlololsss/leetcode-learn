@@ -8,9 +8,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import { StdioClient } from '../../dist/lib/mcp.js';
 import { PLUGIN_ROOT, MOCK_UPSTREAM } from '../../dist/lib/paths.js';
 import { upstreamHash } from '../../dist/lib/integrity.js';
+import { getRefresh } from '../../dist/lib/auth-refresh.js';
 import { trialReport, renderReport } from '../../dist/lib/learnctl/report.js';
 
 const HOOK = path.join(PLUGIN_ROOT, 'dist', 'hook.js');
@@ -75,7 +77,7 @@ test('outside learn mode the installed plugin is inert and creates nothing', () 
   } finally { m.cleanup(); }
 });
 
-test('start: first run sets up the home, applies the core from its model review, binds a launch; the gate then denies', () => {
+test('start: first run sets up the home, chooses the reviewed built-in core, binds a launch; the gate then denies', () => {
   const m = machine();
   try {
     const r = m.prompt('s1', '/leetcode-learn:learn');
@@ -86,7 +88,11 @@ test('start: first run sets up the home, applies the core from its model review,
     assert.match(ctxText, /session_plan\(\)/);
     assert.ok(ctxText.includes(path.join(m.data, 'workspace')), 'the context names the workspace');
     assert.match(r.json.systemMessage, /learn mode on/);
-    assert.match(r.json.systemMessage, /model review/, 'the learner is told the core was applied from its model review');
+    assert.match(r.json.systemMessage, /loaded the built-in problem set/, 'the learner is told the built-in core was loaded');
+    assert.doesNotMatch(r.json.systemMessage, /provisional|person/, 'no person-review label');
+    assert.match(ctxText, /Setup: chose the built-in core .*checked by models and automated tests/, 'Claude gets the full setup note');
+    assert.match(r.json.systemMessage, /Created your learning data in .*Details: .*setup-log\.md/, 'the learner is told what was created, where, and where the details are');
+    assert.ok(existsSync(path.join(m.data, 'setup-log.md')), 'the details file exists');
     assert.match(r.json.systemMessage, /capture protection is not active/, 'run as a plain command hook (no guard module), the learner is told other hooks still run');
     assert.match(ctxText, /capture protection is not active/);
     assert.equal(r.json._leetcodeLearn, undefined, 'the machine field is the guard\'s only');
@@ -98,9 +104,10 @@ test('start: first run sets up the home, applies the core from its model review,
     assert.equal(realpathSync(l.plugin_root), realpathSync(PLUGIN_ROOT));
     assert.equal(l.closed_ms, null);
     const core = JSON.parse(m.q("SELECT value FROM settings WHERE key = 'core'")[0].value);
-    assert.equal(core.human_audit, false, 'never recorded as a person\'s audit');
-    const overlay = JSON.parse(readFileSync(path.join(m.data, 'catalog-audit.json'), 'utf8'));
-    assert.match(overlay.auditor, /no person audited it/);
+    assert.deepEqual(Object.keys(core).sort(), ['id', 'sha256'], 'core use records only which core');
+    assert.equal(core.id, 'arrays-strings');
+    assert.ok(!existsSync(path.join(m.data, 'catalog-audit.json')), 'no audit overlay');
+    assert.deepEqual(JSON.parse(m.q('SELECT reviewed_cores FROM catalog_versions')[0].reviewed_cores), ['arrays-strings'], 'install marked the reviewed core');
     const ss = m.q(`SELECT payload FROM events WHERE type = 'session_started' AND session_id = 's1'`).map((x) => JSON.parse(x.payload));
     assert.equal(ss.length, 1);
     assert.equal(ss[0].enforcement, 'hooks');
@@ -117,6 +124,10 @@ test('start: first run sets up the home, applies the core from its model review,
     assert.equal(decision(m.tool('s1', 'Grep', { pattern: 'x' }, 'gate')), 'deny', 'the project folder is outside the read scope until the learner names it');
     assert.equal(decision(m.tool('s1', 'Skill', { skill: 'other-plugin:helper' })), 'deny', 'other plugins\' skills do not load in learn mode');
     assert.equal(m.tool('s1', 'Read', { file_path: path.join(m.data, 'workspace', 'ep_x', 'solution.py') }).out, '');
+    mkdirSync(path.join(m.data, 'workspace', 'ep_y'));
+    writeFileSync(path.join(m.data, 'workspace', 'ep_y', 'solution.py'), 'x');
+    assert.equal(decision(m.tool('s1', 'Read', { file_path: path.join(m.data, 'workspace', 'ep_y', 'solution.py') })), 'allow', 'Claude Code does not ask the learner about their own file');
+    assert.equal(m.tool('s-other', 'Read', { file_path: path.join(m.data, 'workspace', 'ep_y', 'solution.py') }).out, '', 'outside learn mode the plugin says nothing');
     assert.equal(m.tool('s1', 'ToolSearch', { query: 'select:WebFetch' }).out, '');
     assert.equal(m.tool('s1', 'Skill', { skill: 'leetcode-learn:tutor-session' }).out, '');
     assert.equal(m.tool('s1', 'mcp__plugin_leetcode-learn_tutor__session_plan').out, '');
@@ -137,7 +148,7 @@ test('start: first run sets up the home, applies the core from its model review,
     const p = m.prompt('s1', 'I would like a hint please', {}, [{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } }]);
     assert.match(p.json.hookSpecificOutput.additionalContext, /Open episode/);
     assert.equal(m.q(`SELECT COUNT(*) AS n FROM events WHERE type = 'learner_message' AND session_id = 's1'`)[0].n, 1);
-    assert.equal(m.q(`SELECT COUNT(*) AS n FROM events WHERE type = 'hint_requested' AND session_id = 's1'`)[0].n, 1);
+    assert.equal(m.q(`SELECT COUNT(*) AS n FROM events WHERE type = 'hint_requested' AND session_id = 's1'`)[0].n, 0, 'the tutor reads the request; the hook writes no hint token');
 
     // typing the command again in the same session: already on, nothing new
     const again = m.prompt('s1', '/leetcode-learn:learn', {}, [{ type: 'assistant', message: { role: 'assistant', content: [] } }]);
@@ -227,7 +238,7 @@ test('the isolated launch ignores the in-session hooks (gate, in-session judge)'
 /** A tutor started as the plugin's .mcp.json starts it: no LEARN_LAUNCH_ID, the plugin options in env. */
 function pluginTutor(m, extra = {}) {
   return new StdioClient(process.execPath, [TUTOR, 'serve'], {
-    env: { PATH: m.env.PATH, HOME: m.env.HOME, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_PLUGIN_DATA: m.data,
+    env: { PATH: m.env.PATH, HOME: m.env.HOME, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_PLUGIN_DATA: m.data, LEARNCTL_NO_KEYCHAIN: '1',
       TUTOR_LEETCODE_SESSION: '', LEETCODE_SITE: 'global', LEARNER_LANG: 'python3',
       LEETCODE_PREMIUM: 'false', TUTOR_SIMULATION: 'true', ...extra },
   });
@@ -239,9 +250,7 @@ test('the plugin tutor: inert without a learner home; refuses calls without a va
   let c = pluginTutor(m);
   try {
     await c.start({ timeoutMs: 15000 });
-    const tools = await c.listTools({ timeoutMs: 15000 });
-    assert.equal(tools.length, 10);
-    assert.ok(tools.some((tool) => tool.name === 'auth_refresh'));
+    assert.equal((await c.listTools({ timeoutMs: 15000 })).length, 10);
     assert.equal(body(await c.callTool('session_plan', {}, { timeoutMs: 15000 })).code, 'no_launch');
     assert.equal(existsSync(m.data), false, 'loading the plugin creates no learner home');
     await c.close();
@@ -357,6 +366,35 @@ test('the plugin tutor outside simulation runs the upstream pinned in config.jso
     assert.equal(calls.find((x) => x.event === 'start').has_session, true, 'the cookie reached the upstream child');
     assert.ok(!readFileSync(log, 'utf8').includes('fake-test-cookie'));
     for (const f of ['config.json', 'state.db']) assert.ok(!readFileSync(path.join(m.data, f)).includes('fake-test-cookie'), `${f} never holds the cookie`);
+  } finally {
+    await c.close();
+    m.cleanup();
+  }
+});
+
+test('without a credential store, a cookie entered in the plugin option is checked once when the tutor restarts', { timeout: 60_000 }, async () => {
+  const m = machine({ simulation: false });
+  const upstream = { CLAUDE_PLUGIN_OPTION_UPSTREAM_ENTRY: MOCK_UPSTREAM };
+  const tutor = (cookie) => pluginTutor(m, { TUTOR_SIMULATION: 'false', TUTOR_LEETCODE_SESSION: cookie, MOCK_COOKIE_PREFIX: 'fixture-valid-' });
+  const run = () => m.tool('s1', 'mcp__plugin_leetcode-learn_tutor__run', {}, 'tutor-attest').json;
+  let c = tutor('');
+  try {
+    m.prompt('s1', '/leetcode-learn:learn', upstream);
+    await c.start({ timeoutMs: 15000 });
+    const plan = body(await c.callTool('session_plan', m.tool('s1', 'mcp__plugin_leetcode-learn_tutor__session_plan', {}, 'tutor-attest').json.hookSpecificOutput.updatedInput, { timeoutMs: 30000 }));
+    assert.equal(plan.reauth.state, 'waiting_for_user');
+    assert.match(run().systemMessage, /put the cookie in the plugin's LeetCode session cookie option, and reload the plugin/);
+
+    // No tutor call between the reload and the next Run: the blocked Run never reaches the tutor.
+    for (const [cookie, expected] of [['fixture-old', 'rejected'], ['fixture-valid-1', 'verified']]) {
+      await c.close();
+      c = tutor(cookie);
+      await c.start({ timeoutMs: 15000 });
+      for (let i = 0; i < 100 && getRefresh(m.data, plan.reauth.request_id).state !== expected; i++) await delay(100);
+      assert.equal(getRefresh(m.data, plan.reauth.request_id).state, expected);
+      if (expected === 'rejected') assert.match(run().systemMessage, /did not accept the saved sign-in/);
+      else assert.equal(run().hookSpecificOutput.permissionDecision, 'allow');
+    }
   } finally {
     await c.close();
     m.cleanup();

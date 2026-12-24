@@ -1,35 +1,38 @@
 #!/usr/bin/env node
 // learnctl: the outer harness (DESIGN §3.6). Short-lived; owns setup, the launch, finalize, the map,
 // maintenance and doctor. Exit codes: 0 ok, 1 failure, 2 usage.
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, readFileSync, realpathSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, realpathSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeCtx, validateLaunch } from './lib/session.js';
-import { learnHome, homePaths, PLUGIN_ROOT, CATALOG_DIR, SKILLS_DIR, MOCK_UPSTREAM } from './lib/paths.js';
+import { makeCtx, validateLaunch, endedByUpdate } from './lib/session.js';
+import { learnHome, homePaths, pluginVersion, PLUGIN_ROOT, CATALOG_DIR, SKILLS_DIR, MOCK_UPSTREAM } from './lib/paths.js';
 import { transcriptHasAssistantTurns, LEARN_COMMAND } from './lib/inSession.js';
-import { readCatalog, catalogStatus } from './lib/catalog.js';
-import { rebuild, derivedChecksum } from './lib/projector.js';
+import { catalogStatus, readCatalog } from './lib/catalog.js';
+import { rebuild, derivedChecksum, rebuildFailure, markFailureTold } from './lib/projector.js';
 import { appendEvent, SRC } from './lib/events.js';
-import { getMeta, setMeta } from './lib/db.js';
+import { getMeta, setMeta, OldSchemaError } from './lib/db.js';
+import { UPGRADED, upgradedText } from './lib/upgrade.js';
 import { renderHtmlMap, mapSnapshot } from './lib/map.js';
 import { itemNodes } from './lib/content.js';
 import { templateById } from './lib/catalog.js';
 import { checkSkills, treeHash, upstreamHash } from './lib/integrity.js';
-import { readCookie, storeCookieInteractive } from './lib/secrets.js';
-import { getRefresh, moveRefresh, recordCredentialUpdate } from './lib/auth-refresh.js';
-import { launchChromeSignIn, leetCodeSignInPage } from './lib/browser-sign-in.js';
+import { findPython } from './lib/attribution.js';
+import { readCookie, storeCookie, storeProblem } from './lib/secrets.js';
+import { beginAttempt, endAttempt, getRefresh, holdAttempt, moveRefresh, recordCredentialUpdate } from './lib/auth-refresh.js';
+import { leetCodeSignInPage, signInPlan, PROBLEMS } from './lib/browser-sign-in.js';
 import { recoverChromeSignIn } from './lib/chrome-auth.js';
 import { createUpstream } from './lib/upstream.js';
 import { uuid, sha256, pj, VERSION } from './lib/util.js';
 import { parse, UsageError, COMMANDS, topHelp, commandHelp } from './lib/learnctl/args.js';
 import {
-  HOME_DIRS, WEEK_MS, clock, claudeBin, readConfig, writeConfig, installAndRebuild, catalogCounts, replayDiff, backup, listBackups,
-  finalizeOne, sessionKnown, sweepTargets, dueCounts, dueLine, notify, leetServers,
+  HOME_DIRS, WEEK_MS, clock, claudeBin, readConfig, writeConfig, installAndRebuild, catalogCounts, replayDiff, otherVersion, rebuildFailedText, backup, listBackups,
+  finalizeOne, sessionKnown, closeEndedLaunches, sweepTargets, dueCounts, dueLine, notify, leetServers,
 } from './lib/learnctl/ops.js';
-import { materializePlugin, mcpConfig, learnerSettings, writeReadOnlyJson, claudeArgs, claudeEnv, pluginVersion, enableJudgeHooks } from './lib/learnctl/launch.js';
+import { materializePlugin, mcpConfig, learnerSettings, writeReadOnlyJson, claudeArgs, claudeEnv, enableJudgeHooks } from './lib/learnctl/launch.js';
 import { doctor } from './lib/learnctl/doctor.js';
-import { listCores, readCore, readReview, catalogDb, validateCore, corePacket, packetDigest, reviewStatus, coreOverlay, coreSettings } from './lib/learnctl/core.js';
+import { hostProcess, recordProcess } from './lib/host-process.js';
+import { listCores, readCore, readReview, catalogDb, validateCore, corePacket, rowsDigest, reviewStatus, coreSettings, coreProblem } from './lib/learnctl/core.js';
 import { trialReport, renderReport, sampleTurns } from './lib/learnctl/report.js';
 
 const LEARNCTL_JS = fileURLToPath(import.meta.url);
@@ -45,11 +48,28 @@ const warn = (s) => (sink ? sink.push(String(s)) : process.stderr.write(s + '\n'
 
 // ------------------------------------------------------------------ helpers
 
+/** Say what opening the home for writing just did to it. */
+function sayOpened(ctx) {
+  if (ctx.upgraded) {
+    writeTick(ctx.home); // the earlier version cannot use this home any more
+    warn(`learnctl: ${upgradedText(ctx.upgraded)}.`);
+  }
+  if (ctx.rebuildError) warn(`learnctl: ${rebuildFailedText(ctx.rebuildError)}. See learnctl doctor.`);
+  return ctx;
+}
+
 /** Open an existing $LEARN_HOME (every command except init refuses to create one). */
-function openHome(o, { readOnly = false } = {}) {
+function openHome(o, opts = {}) {
   const paths = homePaths(o.home);
   if (!existsSync(paths.db)) throw new Fail(`no learner state at ${paths.db}; run: learnctl init`);
-  return makeCtx({ home: o.home, now: o.now, readOnly });
+  const open = () => sayOpened(makeCtx({ home: o.home, now: o.now, ...opts }));
+  try {
+    return open();
+  } catch (e) {
+    if (!opts.readOnly || !(e instanceof OldSchemaError)) throw e;
+    openHome(o).close(); // a command that only reads still needs today's schema
+    return open();
+  }
 }
 
 function withCtx(o, fn, opts) {
@@ -84,8 +104,40 @@ function pinnedUpstreamProblem(cfg) {
   return null;
 }
 
+const TICK = 'tick.mjs';
+
+/**
+ * The scheduler's entry point, kept in the learner home: an installed plugin's folder is named after its version, so an
+ * entry that names it would run the old version after an update. Every start of learn mode or study, and init, points
+ * this file at the version that is running.
+ */
+function writeTick(home) {
+  const text = `// leetcode-learn: what the scheduler runs twice a day (learnctl tick). Rewritten at each start of learn mode or study.
+import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+const learnctl = ${JSON.stringify(LEARNCTL_JS)};
+if (existsSync(learnctl)) process.exitCode = spawnSync(process.execPath, [learnctl, 'tick', '--home', import.meta.dirname], { stdio: 'inherit', windowsHide: true }).status ?? 1;
+else {
+  console.error(\`leetcode-learn is no longer at \${learnctl}. Start learn mode once and this works again.\`);
+  process.exitCode = 1;
+}
+`;
+  const file = path.join(home, TICK);
+  if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text);
+}
+
+/** This Node.js by its name on PATH if it has one: Homebrew's real path holds a version number, too. */
+function stableNode() {
+  const real = realpathSync(process.execPath);
+  const named = (process.env.PATH || '').split(path.delimiter).filter((d) => path.isAbsolute(d)).map((d) => path.join(d, path.basename(process.execPath)));
+  return named.find((p) => existsSync(p) && realpathSync(p) === real) ?? process.execPath;
+}
+
 function schedulerSuggestion(home) {
-  const node = process.execPath;
+  const node = stableNode();
+  const tick = path.join(home, TICK);
+  const xml = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+  const cron = (s) => `'${s.replaceAll("'", "'\\''")}'`.replaceAll('%', '\\%'); // cron ends the command at a bare %
   if (process.platform === 'darwin') {
     return [
       'Suggested scheduler entry (not installed). Save as ~/Library/LaunchAgents/com.leetcode-learn.tick.plist, then: launchctl load <that file>',
@@ -93,8 +145,7 @@ function schedulerSuggestion(home) {
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
       '<plist version="1.0"><dict>',
       '  <key>Label</key><string>com.leetcode-learn.tick</string>',
-      `  <key>ProgramArguments</key><array><string>${node}</string><string>${LEARNCTL_JS}</string><string>tick</string></array>`,
-      `  <key>EnvironmentVariables</key><dict><key>LEARN_HOME</key><string>${home}</string></dict>`,
+      `  <key>ProgramArguments</key><array><string>${xml(node)}</string><string>${xml(tick)}</string></array>`,
       '  <key>StartCalendarInterval</key><array>',
       '    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>',
       '    <dict><key>Hour</key><integer>21</integer><key>Minute</key><integer>0</integer></dict>',
@@ -102,7 +153,11 @@ function schedulerSuggestion(home) {
       '</dict></plist>',
     ].join('\n');
   }
-  return `Suggested crontab line (not installed; add with crontab -e):\n0 9,21 * * * LEARN_HOME='${home}' '${node}' '${LEARNCTL_JS}' tick`;
+  if (process.platform === 'win32') {
+    const ps = (s) => `'${s.replaceAll("'", "''")}'`;
+    return `Suggested scheduled task (not installed; run this in PowerShell):\nRegister-ScheduledTask -TaskName leetcode-learn-tick -Trigger (New-ScheduledTaskTrigger -Daily -At 09:00), (New-ScheduledTaskTrigger -Daily -At 21:00) -Action (New-ScheduledTaskAction -Execute ${ps(node)} -Argument ${ps(`"${tick}"`)})`;
+  }
+  return `Suggested crontab line (not installed; add with crontab -e):\n0 9,21 * * * ${cron(node)} ${cron(tick)}`;
 }
 
 function printLeetServers(env) {
@@ -148,9 +203,11 @@ async function cmdInit(o) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   for (const d of HOME_DIRS) mkdirSync(path.join(home, d), { recursive: true, mode: 0o700 });
   const fresh = !existsSync(paths.db);
-  const ctx = makeCtx({ home, now: o.now });
+  writeTick(home);
+  const ctx = sayOpened(makeCtx({ home, now: o.now, replay: false })); // installing the catalog replays the log
   try {
     const cat = installAndRebuild(ctx);
+    if (cat.rebuildError) warn(`learnctl: ${rebuildFailedText(cat.rebuildError)}. See learnctl doctor.`);
     const sha = upstreamHash(entry);
     const cfg = { site, lang, premium, upstream_entry: entry, upstream_sha256: sha };
     writeConfig(paths, cfg);
@@ -163,16 +220,16 @@ async function cmdInit(o) {
       }
     }
     say(`${fresh ? 'Created' : 'Updated'} ${home}`);
-    say(`  state.db ${fresh ? 'created' : 'migrated'}; catalog ${cat.version}${cat.changed ? (cat.old ? ` (was ${cat.old})` : ' installed') : ' (unchanged)'}`);
+    say(`  state.db ${fresh ? 'created' : 'kept'}; catalog ${cat.version}${cat.changed ? (cat.old ? ` (was ${cat.old})` : ' installed') : ' (unchanged)'}`);
     say(`  config: site=${site} lang=${lang} premium=${premium}${changed.length ? ` (recorded: ${changed.join(', ')})` : ''}`);
     say(`  upstream: ${entry} (tree hash ${sha.slice(0, 12)}… pinned)`);
-    const st = catalogStatus(ctx.db);
-    if (!st || !st.audited) {
-      say('  The catalog is NOT audited: learnctl study refuses it until a person audits it (learnctl catalog audit --help).');
+    const problem = coreProblem(ctx.db);
+    if (problem) {
+      say(`  learnctl study refuses to start until this is fixed: ${problem}. Learn mode chooses the built-in core by itself.`);
       say('  Tier 0 simulation runs anyway: learnctl study --simulation');
     }
     printLeetServers(o.env);
-    say('Next: learnctl auth set (stores your LeetCode cookie in the OS keychain), then learnctl doctor.');
+    say('Next: learnctl auth set (saves your LeetCode sign-in on this computer), then learnctl doctor.');
     say('');
     say(schedulerSuggestion(home));
   } finally {
@@ -183,12 +240,53 @@ async function cmdInit(o) {
 
 // ------------------------------------------------------------------ auth
 
-function cmdAuthSet(o) {
+// Together with saving, these stay below the life of an `updating` request (auth-refresh.js).
+const COOKIE_PROMPT_MS = 90_000;
+const CHECK_TIMEOUTS = { start: 6000, read: 8000 };
+const NO_STORE = 'This computer has no store for the sign-in: it needs Windows PowerShell on Windows, or secret-tool and an unlocked keyring on Linux.';
+
+function requireTerminal() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Fail('Open the credential prompt in an interactive terminal.');
+}
+
+/** Ask for the cookie without showing it. Null when cancelled, empty or not answered in time. */
+function readHidden(prompt) {
+  const { stdin, stdout } = process;
+  return new Promise((resolve) => {
+    let value = '';
+    const finish = (answer) => {
+      clearTimeout(timer);
+      stdin.off('data', receive);
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdout.write('\n');
+      resolve(answer?.trim() || null);
+    };
+    const receive = (chunk) => {
+      for (const c of chunk) {
+        if (c === '\r' || c === '\n') return finish(value);
+        if (c === '\x03' || c === '\x04') return finish(null);
+        value = c === '\x7f' || c === '\b' ? value.slice(0, -1) : value + c;
+      }
+    };
+    const timer = setTimeout(finish, COOKIE_PROMPT_MS, null);
+    stdin.setEncoding('utf8');
+    stdin.setRawMode(true);
+    stdin.on('data', receive);
+    stdout.write(prompt);
+  });
+}
+
+const askCookie = () => readHidden('Paste the value of your LEETCODE_SESSION cookie and press Enter (it is not shown): ');
+
+async function cmdAuthSet(o) {
   const site = o.flags.site || readConfig(homePaths(o.home))?.site || 'global';
   if (!SITES.has(site)) throw new UsageError('unknown LeetCode site', o.command);
-  say('Paste your LEETCODE_SESSION cookie at the keychain prompt (input is hidden; learnctl never sees it).');
-  const ok = storeCookieInteractive(site);
-  say(ok ? 'Stored in the OS keychain.' : 'Not stored (no supported keychain tool, or it was cancelled).');
+  requireTerminal();
+  if (storeProblem()) throw new Fail(NO_STORE);
+  const cookie = await askCookie();
+  const ok = Boolean(cookie) && storeCookie(site, cookie);
+  say(ok ? 'Sign-in saved on this computer.' : 'Not saved (it was cancelled, is not a cookie value, or could not be stored).');
   if (ok) {
     try { recordCredentialUpdate(o.home, site); }
     catch { warn('The credential was stored, but the tutor could not be notified.'); }
@@ -217,17 +315,31 @@ async function cmdAuthRefresh(o) {
     say('LeetCode reconnect postponed. Local study is available.');
     return 0;
   }
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Fail('Open the credential prompt in an interactive terminal.');
-  if (!['darwin', 'linux'].includes(process.platform)) throw new Fail('Update the LeetCode credential in Claude plugin options and reload the plugin.');
+  requireTerminal();
+  if (storeProblem()) throw new Fail(NO_STORE);
+  const cfg = readConfig(homePaths(o.home));
+  const problem = pinnedUpstreamProblem(cfg ?? {});
+  if (problem) throw new Fail(`A new sign-in cannot be checked, so the saved one stays: ${problem}`);
   if (!['waiting_for_user', 'later', 'rejected', 'unavailable'].includes(request.state) ||
       !moveRefresh(o.home, id, request.state, 'updating')) throw new Fail('An update is already in progress or the request changed.');
-  say('Update the LeetCode credential in the system prompt. Cancel the prompt to return without updating.');
-  const stored = storeCookieInteractive(request.site, { timeout: 120_000 });
-  if (!moveRefresh(o.home, id, 'updating', stored ? 'stored' : 'waiting_for_user')) {
-    throw new Fail('The recovery request changed before verification could start.');
+  let outcome = 'waiting_for_user';
+  let result = 'No sign-in was entered. The saved one was not changed.';
+  try {
+    const cookie = await askCookie();
+    if (cookie) {
+      const accepted = await verifyCredential(o, cfg, request.site, cookie, CHECK_TIMEOUTS).catch(() => null);
+      if (accepted === null) result = 'The new sign-in could not be checked, so the saved one was not changed. Your connection or LeetCode may be down.';
+      else if (!accepted) result = 'LeetCode did not accept this sign-in. The saved one was not changed.';
+      else if (!storeCookie(request.site, cookie)) result = PROBLEMS.store_failed;
+      else outcome = 'stored';
+    }
+  } finally {
+    if (!moveRefresh(o.home, id, 'updating', outcome)) warn('The recovery request ended in the meantime.');
   }
-  say(stored ? 'Credential stored. The tutor will verify sign-in.' : 'Credential update did not complete.');
-  return stored ? 0 : 1;
+  if (outcome !== 'stored') { say(result); return 1; }
+  recordCredentialUpdate(o.home, request.site);
+  say('Sign-in saved. The tutor will check it.');
+  return 0;
 }
 
 async function cmdBrowserSignIn(o, request, browser, isLaunchActive) {
@@ -241,40 +353,45 @@ async function cmdBrowserSignIn(o, request, browser, isLaunchActive) {
     say(url);
     return 0;
   }
-  const cfg = process.platform === 'darwin' && request.site === 'global' && request.state === 'waiting_for_user'
-    ? readConfig(homePaths(o.home)) : null;
-  if (cfg && !pinnedUpstreamProblem(cfg)) {
-    const isActive = () => getRefresh(o.home, request.id)?.state === 'waiting_for_user' && isLaunchActive();
-    const outcome = await recoverChromeSignIn({
-      isActive,
-      verify: (cookie) => verifyCredential(o, cfg, request.site, cookie, { start: 6000, read: 8000 }),
-      store: (cookie) => storeBrowserCredential(o, request, isActive, cookie),
-      signal: AbortSignal.timeout(Math.min(5 * 60_000, Math.max(0, request.expires - Date.now()))),
-    });
-    if (outcome === 'stored') {
-      say('Credential stored. The tutor will verify sign-in.');
-      return 0;
-    }
-    if (outcome !== 'no_connection' || !isActive()) {
-      say('Chrome credential update did not complete. The local credential prompt is still available.');
-      return 1;
-    }
-  }
+  const plan = signInPlan();
+  if (plan === 'no_store') throw new Fail(NO_STORE);
+  if (plan === 'no_chrome') throw new Fail('Chrome was not found or cannot open here. Sign in at ' + url + ' in any browser, then run this command without --browser.');
+  const attempt = beginAttempt(o.home, request.id);
+  if (!attempt) throw new Fail('Chrome is already waiting for this sign-in, or the request was postponed.');
 
-  if (!await launchChromeSignIn(request.site)) {
-    throw new Fail('Could not launch Chrome. Open the official sign-in page: ' + url);
+  // The hold also ends the wait for Chrome's answer when the request moves on or another helper has it.
+  const ended = new AbortController();
+  const isActive = () => holdAttempt(o.home, request.id, attempt.helper) && isLaunchActive();
+  const hold = setInterval(() => {
+    try { if (!isActive()) ended.abort(); } catch { /* a locked database: the next turn renews */ }
+  }, 5000);
+  let outcome = 'failed';
+  try {
+    const cfg = readConfig(homePaths(o.home));
+    const problem = pinnedUpstreamProblem(cfg ?? {});
+    if (problem) throw new Fail(`A new sign-in cannot be checked: ${problem}`);
+    outcome = await recoverChromeSignIn({
+      site: request.site, isActive,
+      verify: (cookie) => verifyCredential(o, cfg, request.site, cookie, CHECK_TIMEOUTS),
+      store: (cookie) => storeBrowserCredential(o, request, isActive, cookie),
+      // End before the request does, so that the outcome can still be reported.
+      signal: AbortSignal.any([ended.signal, AbortSignal.timeout(attempt.expires - Date.now() - 5000)]),
+    });
+  } finally {
+    clearInterval(hold);
+    endAttempt(o.home, request.id, attempt.helper, Object.hasOwn(PROBLEMS, outcome) ? outcome : null);
   }
-  say('Requested a new Chrome window for ' + url);
-  return 0;
+  say(outcome === 'stored' ? 'Sign-in saved. The tutor will check it.' : PROBLEMS[outcome] ?? 'This sign-in is no longer needed.');
+  return outcome === 'stored' ? 0 : 1;
 }
 
 function storeBrowserCredential(o, request, isActive, cookie) {
-  if (!isActive() || !moveRefresh(o.home, request.id, 'waiting_for_user', 'updating')) return false;
-  const store = spawnSync('/usr/bin/swift', [
-    path.join(PLUGIN_ROOT, 'dist', 'browser-session', 'keychain-store.swift'), 'LEETCODE_SESSION',
-  ], { input: cookie, stdio: ['pipe', 'ignore', 'ignore'], timeout: 20_000 });
-  const stored = store.status === 0;
-  return moveRefresh(o.home, request.id, 'updating', stored ? 'stored' : 'waiting_for_user') && stored;
+  if (!isActive() || !moveRefresh(o.home, request.id, 'waiting_for_user', 'updating')) return 'cancelled';
+  const stored = storeCookie(request.site, cookie);
+  const moved = moveRefresh(o.home, request.id, 'updating', stored ? 'stored' : 'waiting_for_user');
+  if (!stored) return 'store_failed';
+  recordCredentialUpdate(o.home, request.site); // other waiting sessions of this site need no sign-in of their own
+  return moved ? 'stored' : 'cancelled';
 }
 
 async function verifyCredential(o, cfg, site, cookie, timeouts) {
@@ -300,7 +417,7 @@ async function cmdAuthCheck(o) {
   if (!cfg) throw new Fail(`${paths.config} missing; run learnctl init`);
   const problem = pinnedUpstreamProblem(cfg);
   if (problem) throw new Fail(`refusing to start the upstream: ${problem}`);
-  const cookie = o.env.LEARNCTL_NO_KEYCHAIN === '1' ? null : readCookie(cfg.site);
+  const cookie = readCookie(cfg.site);
   if (!cookie) {
     say('not signed in');
     return 1;
@@ -314,7 +431,7 @@ async function cmdAuthCheck(o) {
 
 function cmdCatalogBuild(o) {
   const script = path.join(CATALOG_DIR, 'validate_catalog.py');
-  const r = spawnSync('python3', ['-I', script], { cwd: CATALOG_DIR, encoding: 'utf8', timeout: 120_000 });
+  const r = spawnSync(process.platform === 'win32' ? findPython(o.env) : 'python3', ['-I', script], { cwd: CATALOG_DIR, encoding: 'utf8', timeout: 120_000 });
   if (r.error) throw new Fail(`cannot run python3 -I ${script}: ${r.error.code || r.error.message}`);
   const out = `${r.stdout || ''}${r.stderr || ''}`.split('\n');
   for (const l of out.filter((x) => /^ERROR\b/.test(x)).slice(0, 50)) say(l);
@@ -326,78 +443,22 @@ function cmdCatalogBuild(o) {
   }
   return withCtx(o, (ctx) => {
     const c = installAndRebuild(ctx);
-    say(c.changed ? `Catalog ${c.version} installed (was ${c.old || 'none'}); projections rebuilt; catalog_version_changed recorded.`
-      : `Catalog ${c.version} reinstalled (unchanged); projections rebuilt.`);
+    const records = c.rebuildError ? 'projections kept' : 'projections rebuilt';
+    say(c.changed ? `Catalog ${c.version} installed (was ${c.old || 'none'}); ${records}; catalog_version_changed recorded.`
+      : `Catalog ${c.version} reinstalled (unchanged); ${records}.`);
+    if (c.rebuildError) warn(`learnctl: ${rebuildFailedText(c.rebuildError)}. See learnctl doctor.`);
     return 0;
-  });
-}
-
-const csv = (s) => String(s).split(',').map((x) => x.trim()).filter(Boolean);
-
-function cmdCatalogAudit(o) {
-  const f = o.flags;
-  if (!f.auditor || !f.auditor.trim()) throw new UsageError('--auditor NAME is required', 'catalog audit');
-  if (f.items && f['all-items']) throw new UsageError('--items and --all-items exclude each other', 'catalog audit');
-  if (f.complete && !f.items && !f['all-items']) throw new UsageError('--complete needs --items or --all-items', 'catalog audit');
-  if (!f.items && !f['all-items'] && !f.edges && !f.templates && !f.catalog) throw new UsageError('nothing to audit: give --items, --all-items, --edges, --templates or --catalog', 'catalog audit');
-
-  return withCtx(o, (ctx) => {
-    const cat = readCatalog(CATALOG_DIR, null);
-    const overlayPath = ctx.paths.catalogAudit;
-    let ov = {};
-    if (existsSync(overlayPath)) {
-      try { ov = JSON.parse(readFileSync(overlayPath, 'utf8')); } catch { throw new Fail(`${overlayPath} is not valid JSON; fix or remove it`); }
-    }
-    ov = { auditor: null, audited_ms: null, catalog_audited: false, items: {}, edges: [], templates: [], ...ov };
-
-    const slugs = new Set(cat.items.map((x) => x.slug));
-    const edgeKey = (e) => `${e.type}:${e.from}:${e.to}`;
-    const edges = new Map(cat.graph.edges.map((e) => [edgeKey(e), e]));
-    const tids = new Set(cat.templates.templates.map((t) => t.id));
-
-    const pickItems = f['all-items'] ? [...slugs] : f.items ? csv(f.items) : [];
-    const badItems = pickItems.filter((s) => !slugs.has(s));
-    const pickEdges = f.edges === 'all' ? [...edges.keys()] : f.edges ? csv(f.edges) : [];
-    const badEdges = pickEdges.filter((k) => !edges.has(k));
-    const pickT = f.templates === 'all' ? [...tids] : f.templates ? csv(f.templates) : [];
-    const badT = pickT.filter((t) => !tids.has(t));
-    const bad = [...badItems.map((s) => `item ${s}`), ...badEdges.map((k) => `edge ${k}`), ...badT.map((t) => `template ${t}`)];
-    if (bad.length) throw new UsageError(`not in the catalog: ${bad.slice(0, 10).join(', ')}${bad.length > 10 ? ', …' : ''}`, 'catalog audit');
-
-    for (const s of pickItems) {
-      const prev = ov.items[s] || {};
-      ov.items[s] = { audited: true, approaches_complete: Boolean(f.complete || prev.approaches_complete) };
-    }
-    const have = new Set(ov.edges.map(edgeKey));
-    for (const k of pickEdges) {
-      if (have.has(k)) continue;
-      const e = edges.get(k);
-      ov.edges.push({ type: e.type, from: e.from, to: e.to });
-      have.add(k);
-    }
-    ov.templates = [...new Set([...ov.templates, ...pickT])].sort();
-    if (f.catalog) ov.catalog_audited = true;
-    ov.auditor = f.auditor.trim();
-    ov.audited_ms = ctx.now();
-    writeFileSync(overlayPath, JSON.stringify(ov, null, 2) + '\n', { mode: 0o600 });
-
-    warn(`WARNING: this records that ${ov.auditor} reviewed these catalog rows; do not run it for rows nobody reviewed.`);
-    const r = installAndRebuild(ctx);
-    const c = catalogCounts(ctx.db);
-    say(`Audit overlay updated (${pickItems.length} items${f.complete ? ' with complete approaches' : ''}, ${pickEdges.length} edges, ${pickT.length} templates${f.catalog ? ', catalog flag' : ''}).`);
-    say(`Catalog ${r.version} installed; items audited ${c.items_audited}/${c.items}, edges ${c.edges_audited}/${c.edges}, templates ${c.templates_audited}/${c.templates}; catalog ${c.audited ? 'audited' : 'NOT audited'}.`);
-    return 0;
-  });
+  }, { replay: false });
 }
 
 function cmdCatalogStatus(o) {
   return withCtx(o, (ctx) => {
     const c = catalogCounts(ctx.db);
     if (!c.version) { say('No catalog installed; run learnctl catalog build.'); return 1; }
-    say(`catalog ${c.version}: ${c.audited ? `audited by ${c.auditor || '(unnamed)'} at ${new Date(c.audited_ms || 0).toISOString()}` : 'NOT audited (learnctl study refuses it; --simulation runs)'}`);
-    say(`items audited ${c.items_audited}/${c.items} (approaches complete ${c.items_complete})`);
-    say(`edges audited ${c.edges_audited}/${c.edges}`);
-    say(`templates audited ${c.templates_audited}/${c.templates}`);
+    say(`catalog ${c.version}: reviewed cores ${c.reviewed_cores.length ? c.reviewed_cores.join(', ') : 'none (learnctl study refuses to start; --simulation runs)'}`);
+    say(`items reviewed ${c.items_reviewed}/${c.items}`);
+    say(`edges live ${c.edges_live}/${c.edges} (model-proposed edges stay inert until a review covers them)`);
+    say(`templates reviewed ${c.templates_reviewed}/${c.templates}`);
     return 0;
   }, { readOnly: true });
 }
@@ -429,14 +490,13 @@ function cmdCoreList(o) {
   try {
     for (const r of cores) {
       const c = r.core;
-      const how = applied?.human_audit === false ? ', model review' : '';
-      const mark = applied?.id === r.id ? (applied.sha256 === r.sha ? `  [applied${how}]` : `  [applied${how}, but the file changed since: run core show and core apply again]`) : '';
+      const mark = applied?.id === r.id ? (applied.sha256 === r.sha ? '  [in use]' : '  [in use; the file changed since, and the next start goes on with it if its review covers it]') : '';
       say(`${r.id}  ${c.title}`);
       say(`    ${c.skills.length} skills, ${c.items.length} items, ${(c.transfer_reserve || []).length} reserves, ${(c.templates || []).length} templates; sha256 ${r.sha.slice(0, 12)}…${mark}`);
       const rv = readReview(r.id);
       if (rv) {
-        const st = reviewStatus(r, rv, packetDigest(db, r, validateCore(db, c)));
-        say(`    model review of ${rv.review.reviewed_on || '?'}: ${st.ok ? 'covers the current packet' : `does not cover the current packet (${st.problems.join('; ')})`}`);
+        const st = reviewStatus(r, rv, rowsDigest(db, r, validateCore(db, c)));
+        say(`    model review of ${rv.review.reviewed_on || '?'}: ${st.ok ? 'covers the current rows' : `does not cover the current rows (${st.problems.join('; ')})`}`);
       }
     }
   } finally {
@@ -450,69 +510,67 @@ function cmdCoreShow(o) {
   const { db, version } = catalogDb();
   try {
     const v = validateCore(db, rec.core);
-    const out = path.resolve(o.flags.out || `core-${rec.id}-audit.md`);
-    const digest = packetDigest(db, rec, v);
+    const out = path.resolve(o.flags.out || `core-${rec.id}-review.md`);
+    const digest = rowsDigest(db, rec, v);
     const rv = readReview(rec.id);
     const status = rv ? reviewStatus(rec, rv, digest) : null;
     writeFileSync(out, corePacket(db, rec, v, { catalogVersion: version, nowMs: o.now(), review: rv ? { rv, status } : null }) + '\n');
     printValidation(v);
-    say(`Wrote the audit packet for core ${rec.id} to ${out} (${v.errors.length} errors, ${v.warnings.length} warnings; packet digest ${digest.slice(0, 12)}…).`);
-    if (status) say(status.ok ? `Its model review (${rv.review.reviewed_on}) covers this packet: learnctl core apply --id ${rec.id} --model-review records it.` : `Its model review does not cover this packet: ${status.problems.join('; ')}.`);
+    say(`Wrote the review packet for core ${rec.id} to ${out} (${v.errors.length} errors, ${v.warnings.length} warnings; rows digest ${digest.slice(0, 12)}…).`);
+    if (status) say(status.ok ? `Its model review (${rv.review.reviewed_on}) covers these rows.` : `Its model review does not cover these rows: ${status.problems.join('; ')}.`);
     return v.errors.length ? 1 : 0;
   } finally {
     db.close();
   }
 }
 
-function cmdCoreApply(o) {
-  const f = o.flags;
-  const byModel = Boolean(f['model-review']);
-  const person = typeof f.auditor === 'string' && f.auditor.trim() ? f.auditor.trim() : null;
-  if (byModel && f.auditor !== undefined) throw new UsageError('give either --auditor NAME (a person audited the core) or --model-review, not both', 'core apply');
-  if (!byModel && !person) throw new UsageError('--auditor NAME is required (or --model-review, if no person can audit the core)', 'core apply');
-  if (byModel && f.complete) throw new UsageError('--complete needs a person who checked every accepted solution; a model review cannot attest it', 'core apply');
-  const rec = requireCore(o, 'core apply');
+/** Record the settings of a core that differ from the recorded ones; returns their keys. */
+function recordCore(ctx, rec, by) {
+  const changed = [];
+  for (const [key, value] of coreSettings(rec)) {
+    const cur = ctx.db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    if (!cur || cur.value !== JSON.stringify(value)) {
+      ev(ctx, 'settings_changed', { key, value }, by);
+      changed.push(key);
+    }
+  }
+  return changed;
+}
+
+const chosenCore = (ctx) => pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
+
+/**
+ * Before learn mode or study starts: point the scheduler's file at this version; after an update, install the catalog that this version ships, and go on with the
+ * new file of the chosen core when its review covers it. Any other core problem is left for coreProblem.
+ * @returns {string[]} what to tell the learner
+ */
+function followRelease(ctx) {
+  writeTick(ctx.home);
+  const notes = [];
+  if (catalogStatus(ctx.db)?.catalog_version !== readCatalog(CATALOG_DIR).version) {
+    const { rebuildError } = installAndRebuild(ctx);
+    if (rebuildError) notes.push(rebuildFailedText(rebuildError));
+  }
+  const core = chosenCore(ctx);
+  const rec = core && readCore(core.id);
+  if (!rec || rec.sha === core.sha256 || !catalogStatus(ctx.db).reviewed_cores.includes(core.id)) return notes;
+  recordCore(ctx, rec, {});
+  return [...notes, `the built-in core "${core.id}" (your problem set) has a new version, and your practice goes on with it`];
+}
+
+function cmdCoreUse(o) {
+  const rec = requireCore(o, 'core use');
   const { db: shipped } = catalogDb();
-  let v; let digest; let review = null;
-  try {
-    v = validateCore(shipped, rec.core);
-    digest = packetDigest(shipped, rec, v);
-  } finally { shipped.close(); }
+  let v;
+  try { v = validateCore(shipped, rec.core); } finally { shipped.close(); }
   printValidation(v);
   if (v.errors.length) throw new Fail(`core ${rec.id} has ${v.errors.length} error(s); fix the core file and run learnctl core show again`);
-  if (byModel) {
-    let rv;
-    try { rv = readReview(rec.id); } catch (e) { throw new Fail(`catalog/cores/reviews/${rec.id}.json: ${e.message}`); }
-    const st = reviewStatus(rec, rv, digest);
-    if (!st.ok) throw new Fail(`core ${rec.id}'s model review cannot be applied: ${st.problems.join('; ')}. Review the changed rows, update the record, and run learnctl core show again.`);
-    review = rv;
-  }
   return withCtx(o, (ctx) => {
-    const overlayPath = ctx.paths.catalogAudit;
-    let prev = null;
-    if (existsSync(overlayPath)) {
-      try { prev = JSON.parse(readFileSync(overlayPath, 'utf8')); } catch { throw new Fail(`${overlayPath} is not valid JSON; fix or remove it`); }
-      const bak = `${overlayPath}.bak-${new Date(ctx.now()).toISOString().replace(/[:.]/g, '-')}`;
-      copyFileSync(overlayPath, bak);
-      say(`Previous overlay saved to ${bak}.`);
-    }
-    const ov = coreOverlay(prev, rec, { auditor: person, nowMs: ctx.now(), complete: Boolean(f.complete), review, packetSha: digest });
-    writeFileSync(overlayPath, JSON.stringify(ov, null, 2) + '\n', { mode: 0o600 });
-    if (review) warn(`NOTE: this records that no person audited core ${rec.id}: ${ov.auditor.replace(/; no person audited it$/, '')}. Evidence from it is provisional.`);
-    else warn(`WARNING: this records that ${ov.auditor} reviewed every row of core ${rec.id} in its audit packet; do not run it for a core nobody reviewed.`);
-    const r = installAndRebuild(ctx);
-    const changed = [];
-    for (const [key, value] of coreSettings(rec, { humanAudit: !review, packetSha: digest })) {
-      const cur = ctx.db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-      if (!cur || cur.value !== JSON.stringify(value)) {
-        ev(ctx, 'settings_changed', { key, value }, { actor: 'learner', capture: 'observed' });
-        changed.push(key);
-      }
-    }
-    const c = catalogCounts(ctx.db);
-    say(`Core ${rec.id} applied${review ? ' from its model review (no person audited it)' : ''}: ${rec.core.items.length} items and ${(rec.core.transfer_reserve || []).length} reserves audited${f.complete && !review ? ' with complete approaches' : ''}, ${(rec.core.templates || []).length} templates.`);
-    say(`Catalog ${r.version} installed; items audited ${c.items_audited}/${c.items}, templates ${c.templates_audited}/${c.templates}; catalog ${c.audited ? 'audited' : 'NOT audited'}.`);
-    say(`Settings${changed.length ? ` recorded: ${changed.join(', ')}` : ' unchanged'} (goal skills: ${rec.core.skills.join(', ')}).`);
+    const changed = recordCore(ctx, rec, { actor: 'learner', capture: 'observed' });
+    say(`Core ${rec.id} in use: ${rec.core.items.length} items, ${(rec.core.transfer_reserve || []).length} reserves, ${(rec.core.templates || []).length} templates; goal skills ${rec.core.skills.join(', ')}.`);
+    say(`Settings${changed.length ? ` recorded: ${changed.join(', ')}` : ' unchanged'}.`);
+    const problem = coreProblem(ctx.db);
+    if (problem) warn(`${problem}: learnctl study refuses to start; --simulation runs.`);
     return 0;
   });
 }
@@ -551,6 +609,8 @@ function cmdReport(o) {
 
 // ------------------------------------------------------------------ study
 
+const NO_CLAUDE = 'Cannot find the `claude` program, which learnctl study starts. Install Claude Code for the terminal (https://code.claude.com/docs/en/setup), or set LEARNCTL_CLAUDE_BIN to its full path.';
+
 async function cmdStudy(o) {
   const sim = Boolean(o.flags.simulation);
   const ctx = openHome(o);
@@ -559,17 +619,16 @@ async function cmdStudy(o) {
   try {
     const cfg = readConfig(ctx.paths);
     if (!cfg) throw new Fail(`${ctx.paths.config} missing; run learnctl init`);
-    const st = catalogStatus(ctx.db);
-    if (!st) throw new Fail('no catalog installed; run learnctl catalog build');
-    if (!st.audited && !sim) {
-      throw new Fail('Refusing to start: the catalog is not audited (KNOWLEDGE §3.1). Apply a reviewed core first (learnctl core list; TRIAL.md), or have a person audit the catalog: learnctl catalog audit --help.\nFor a Tier 0 simulation against the mock upstream (never study data): learnctl study --simulation');
+    for (const n of followRelease(ctx)) warn(`learnctl: ${n}.`);
+    const problem = sim ? null : coreProblem(ctx.db);
+    if (problem) {
+      throw new Fail(`Refusing to start: ${problem} (KNOWLEDGE §3.1, TRIAL.md).\nFor a Tier 0 simulation against the mock upstream (never study data): learnctl study --simulation`);
     }
-    const core = pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
-    if (!sim && core?.human_audit === false) warn(`Core ${core.id} was reviewed by models; no person audited it. Evidence from this trial is provisional (TRIAL.md).`);
     if (!sim) {
       const problem = pinnedUpstreamProblem(cfg);
       if (problem) throw new Fail(`Refusing to start: ${problem}`);
     }
+    if (!claudeBin(o.env) && !o.flags['dry-run']) throw new Fail(NO_CLAUDE);
 
     launchId = uuid();
     const runDir = path.join(ctx.paths.run, launchId);
@@ -601,7 +660,7 @@ async function cmdStudy(o) {
     plan = {
       launch_id: launchId,
       simulation: sim,
-      command: [claudeBin(o.env), ...claudeArgs({ copyRoot: copyReal, mcpPath, settingsPath, model: o.flags.model })],
+      command: [claudeBin(o.env) ?? 'claude', ...claudeArgs({ copyRoot: copyReal, mcpPath, settingsPath, model: o.flags.model })],
       cwd: ctx.paths.workspace,
       env: { LEARN_HOME: home, LEARN_LAUNCH_ID: launchId, LEETCODE_SITE: cfg.site || 'global' },
       plugin_root: copyReal,
@@ -618,7 +677,7 @@ async function cmdStudy(o) {
     return 0;
   }
 
-  if (sim) warn('Tier 0 simulation: mock upstream, unaudited catalog allowed; this session is never study data.');
+  if (sim) warn('Tier 0 simulation: mock upstream, unreviewed rows allowed; this session is never study data.');
   const [bin, ...args] = plan.command;
   const status = await new Promise((resolve) => {
     const onSig = () => {}; // the agent gets Ctrl-C; learnctl stays to finalize
@@ -636,7 +695,7 @@ async function cmdStudy(o) {
     if (sid) done.push(await finalizeOne(ctx, sid, { reason: 'launch_exited' }));
     for (const s of sweepTargets(ctx.db, ctx.now())) done.push(await finalizeOne(ctx, s, { reason: 'swept' }));
     const closed = done.reduce((n, d) => n + d.closed.length, 0);
-    say(`learnctl: launch ${launchId} closed; ${sid ? 'session finalized' : 'no session was bound'}${closed ? `; ${closed} open episode(s) closed as abandoned` : ''}.`);
+    say(`learnctl: launch ${launchId} closed; ${sid ? 'session finalized' : 'no session was bound'}${closed ? `; ${closed} open episode(s) closed` : ''}.`);
     return status === -1 ? 1 : 0;
   });
 }
@@ -646,16 +705,21 @@ async function cmdStudy(o) {
 const CONFIGURE = 'Set the plugin\'s options first: run /plugin, open leetcode-learn on the Installed tab, choose Configure options and set "Upstream LeetCode MCP server" to the built build/index.js of jinzcdev/leetcode-mcp-server (or turn on "Simulation" to try it against the mock judge). Then start a new session and type /leetcode-learn:learn.';
 
 /** Apply the first shipped core whose model review covers its packet; returns its id, or null. */
-async function applyShippedCore(o) {
-  for (const c of listCores()) {
-    try {
-      const rc = await cmdCoreApply({ ...o, command: 'core apply', flags: { id: c.id, 'model-review': true } });
-      if (rc === 0) return c.id;
-    } catch (e) {
-      if (!(e instanceof Fail) && !(e instanceof UsageError)) throw e;
-    }
+/** Choose a shipped core on first activation: the first one its review covers (any shipped core in simulation). */
+function useShippedCore(o, sim) {
+  const ctx = makeCtx({ home: o.home, now: o.now });
+  let id;
+  try {
+    const reviewed = catalogStatus(ctx.db)?.reviewed_cores || [];
+    id = reviewed[0] ?? (sim ? listCores()[0]?.id : null);
+  } finally { ctx.close(); }
+  if (!id) return null;
+  try {
+    return cmdCoreUse({ ...o, command: 'core use', flags: { id } }) === 0 ? id : null;
+  } catch (e) {
+    if (!(e instanceof Fail) && !(e instanceof UsageError)) throw e;
+    return null;
   }
-  return null;
 }
 
 /** The work of `learn start`; refusals are results, not exceptions. */
@@ -677,7 +741,7 @@ async function learnStart(o) {
     try {
       const open = ctx.db.prepare(`SELECT * FROM launches WHERE mode = 'in_session' AND session_id = ? AND closed_ms IS NULL AND expires_ms > ?
                                    ORDER BY created_ms DESC LIMIT 1`).get(sid, ctx.now());
-      if (open) return { ok: true, already: true, launch_id: open.launch_id, simulation: Boolean(open.simulation), notes, home };
+      if (open && !endedByUpdate(ctx.db, sid, { pluginRoot, now: ctx.now() })) return { ok: true, already: true, launch_id: open.launch_id, simulation: Boolean(open.simulation), notes, home };
     } finally { ctx.close(); }
   }
 
@@ -728,33 +792,41 @@ async function learnStart(o) {
     if (problem) return refuse('upstream_pin', `refusing to start: ${problem}`);
   }
 
-  // The catalog must be audited outside simulation. First activation applies the shipped core from its model review.
-  let audited;
+  // Outside simulation the chosen core must be covered by its model review. First activation chooses a shipped core.
   {
     const ctx = makeCtx({ home, now: o.now });
     let core;
     try {
-      audited = Boolean(catalogStatus(ctx.db)?.audited);
-      core = pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
+      notes.push(...followRelease(ctx));
+      core = chosenCore(ctx);
     } finally { ctx.close(); }
-    if (!core && !audited) {
-      const id = await applyShippedCore(o);
-      if (id) notes.push(`applied the shipped core "${id}" from its model review: no person audited it, so evidence from it is provisional (learnctl core list shows it)`);
-      const c2 = makeCtx({ home, now: o.now });
-      try { audited = Boolean(catalogStatus(c2.db)?.audited); } finally { c2.close(); }
+    if (!core) {
+      const id = useShippedCore(o, sim);
+      if (id) notes.push(`chose the built-in core "${id}" (the problem set and its approaches, checked by models and automated tests; learnctl core list shows it)`);
     }
   }
-  if (!audited && !sim) return refuse('unaudited', 'the catalog is not audited and no shipped core could be applied; see learnctl core list (or turn on the Simulation option to try the plugin).');
+  if (!sim) {
+    const ctx = makeCtx({ home, now: o.now });
+    let problem;
+    try { problem = coreProblem(ctx.db); } finally { ctx.close(); }
+    if (problem) return refuse('unreviewed', `refusing to start: ${problem} (or turn on the Simulation option to try the plugin).`);
+  }
 
   return withCtx(o, async (ctx) => {
     const now = ctx.now();
     // Sessions that ended without SessionEnd: close their episodes first (finalize --sweep).
+    const openEpisode = () => ctx.db.prepare('SELECT * FROM v_open_episode').get();
+    const left = openEpisode();
+    const me = hostProcess(o.env);
+    if (left && left.session_id !== sid) closeEndedLaunches(ctx, { sessionId: left.session_id, me });
     for (const s of sweepTargets(ctx.db, now)) if (s !== sid) await finalizeOne(ctx, s, { reason: 'swept' });
-    const open = ctx.db.prepare('SELECT * FROM v_open_episode').get();
+    const open = openEpisode();
+    if (left && !open) notes.push('closed the problem that an earlier session left open; the code you wrote is still in the workspace');
     if (open && open.session_id !== sid) {
       const live = ctx.db.prepare('SELECT 1 FROM launches WHERE session_id = ? AND closed_ms IS NULL AND expires_ms > ?').get(open.session_id, now);
       return refuse('busy', live
-        ? 'another session is in learn mode with an open problem. Finish or park it there (or end that session), then start learn mode here.'
+        ? 'another session is in learn mode with an open problem. Finish or park it there (or end that session), then start learn mode here. '
+          + `If it is no longer running, open it with \`claude --resume ${open.session_id}\`, leave it, and try again.`
         : `an episode of an earlier session (${open.session_id}) is still open. Close it with: learnctl finalize --session ${open.session_id}`);
     }
 
@@ -764,11 +836,13 @@ async function learnStart(o) {
       setMeta(ctx.db, 'skill_version', skillHash);
       ev(ctx, 'skill_version_changed', { old_hash: oldSkill, new_hash: skillHash, changed_files: [] });
     }
+    ctx.db.prepare("UPDATE launches SET closed_ms = ? WHERE mode = 'in_session' AND session_id = ? AND closed_ms IS NULL").run(now, sid); // of an earlier version
     const launchId = uuid();
     const expires = now + ctx.params.launch_ttl_hours * 3600_000;
     ctx.db.prepare(`INSERT INTO launches (launch_id, created_ms, agent, model_id, plugin_version, skill_tree_hash, config_flags, plugin_root, expires_ms, simulation, mode, session_id)
                     VALUES (?, ?, 'claude-code', ?, ?, ?, ?, ?, ?, ?, 'in_session', ?)`)
       .run(launchId, now, f.model || 'default', pluginVersion(pluginRoot, VERSION), skillHash, JSON.stringify({}), pluginRoot, expires, sim ? 1 : 0, sid);
+    recordProcess(ctx.db, launchId, o.env, { process: me ?? undefined });
     ev(ctx, 'session_started', {
       agent: 'claude-code', plugin_version: VERSION, launch_id: launchId, source: 'learn_command', model: f.model ?? null,
       transcript_path: f.transcript ?? null, enforcement: 'hooks', rebound: false, mode: 'in_session',
@@ -778,8 +852,17 @@ async function learnStart(o) {
       ev(ctx, 'protocol_drift', { mismatches: integrity.mismatches.slice(0, 20) }, { session_id: sid });
       notes.push('protected skill text differs from the shipped version; this session is excluded from study data');
     }
+    const upgraded = pj(getMeta(ctx.db, UPGRADED));
+    if (upgraded) {
+      notes.push(upgradedText(upgraded));
+      ctx.db.prepare('DELETE FROM meta WHERE key = ?').run(UPGRADED);
+    }
+    const failed = rebuildFailure(ctx.db);
+    if (failed && !failed.told) {
+      notes.push(`${rebuildFailedText(failed.reason)}; learnctl doctor says what to do`);
+      markFailureTold(ctx.db);
+    }
     const core = pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
-    if (!sim && core?.human_audit === false && !notes.some((n) => n.includes('model review'))) notes.push(`core ${core.id} was reviewed by models, not by a person: evidence is provisional`);
     mkdirSync(ctx.paths.workspace, { recursive: true, mode: 0o700 });
     return { ok: true, launch_id: launchId, simulation: sim, first_run: firstRun, notes, home, workspace: ctx.paths.workspace, expires_ms: expires };
   });
@@ -814,7 +897,7 @@ async function learnStop(o) {
   if (!existsSync(homePaths(o.home).db)) return { ok: true, stopped: false };
   return withCtx(o, async (ctx) => {
     const open = ctx.db.prepare(`SELECT launch_id FROM launches WHERE mode = 'in_session' AND session_id = ? AND closed_ms IS NULL`).all(sid);
-    if (!open.length) return { ok: true, stopped: false };
+    if (!open.length && !ctx.upgraded?.sessions.includes(sid)) return { ok: true, stopped: false };
     for (const l of open) ctx.db.prepare('UPDATE launches SET closed_ms = ? WHERE launch_id = ? AND closed_ms IS NULL').run(ctx.now(), l.launch_id);
     const r = await finalizeOne(ctx, sid, { reason: 'learn_stop' });
     return { ok: true, stopped: true, launch_ids: open.map((l) => l.launch_id), closed_episodes: r.closed.length };
@@ -832,6 +915,7 @@ async function cmdFinalize(o) {
       say(`session ${r.session_id}: ${r.closed.length} episode(s) closed${r.ended_written ? '; session_ended recorded' : ''}${!r.closed.length && !r.ended_written ? ' (already final)' : ''}.`);
       return 0;
     }
+    closeEndedLaunches(ctx);
     const targets = sweepTargets(ctx.db, ctx.now());
     let closed = 0;
     for (const s of targets) closed += (await finalizeOne(ctx, s, { reason: 'swept' })).closed.length;
@@ -886,17 +970,24 @@ function cmdDoctor(o) {
 
 function cmdRebuild(o) {
   return withCtx(o, (ctx) => {
-    rebuild(ctx.db, ctx);
+    try {
+      rebuild(ctx.db, ctx);
+    } catch (e) {
+      throw new Fail(`learnctl rebuild: the log could not be replayed: ${e.message}\nNothing was changed: the records stay as they were. Update the plugin or report this message, and keep the learner home.`);
+    }
     const n = ctx.db.prepare('SELECT COUNT(*) AS n FROM events').get().n;
     say(`rebuilt projections from ${n} events; checksum ${derivedChecksum(ctx.db)}`);
     return 0;
-  });
+  }, { replay: false });
 }
 
 function cmdVerify(o) {
   return withCtx(o, (ctx) => {
+    const other = otherVersion(ctx.db);
+    if (other?.failed) { say(`verify: ${other.text}.`); return 1; }
     const r = replayDiff(ctx.db, ctx);
     if (r.ok) say(`verify: OK (${r.events} events; checksum ${r.live})`);
+    else if (other) { say(`verify: ${other.text}.`); return 0; }
     else say(`verify: MISMATCH live ${r.live} != replay ${r.replay} over ${r.events} events (a projector bug; learnctl rebuild resets the live projections)`);
     return r.ok ? 0 : 1;
   }, { readOnly: true });
@@ -938,18 +1029,20 @@ function cmdStatus(o) {
     if (nodes.length) say(`Map nodes: ${nodes.map((r) => `${r.level} ${r.n}`).join(', ')}`);
     say(dueLine(dueCounts(db, ctx.now(), ctx)));
     const c = catalogStatus(db);
-    say(`Catalog: ${c ? `${c.catalog_version}, ${c.audited ? 'audited' : 'NOT audited'}` : 'not installed'}`);
+    say(`Catalog: ${c ? `${c.catalog_version}, reviewed cores: ${c.reviewed_cores.join(', ') || 'none'}` : 'not installed'}`);
     return 0;
   }, { readOnly: true });
 }
 
 function cmdSkillsStatus(o) {
   const roots = [['plugin', SKILLS_DIR]];
+  let older = null;
   const p = homePaths(o.home);
   if (existsSync(p.db)) {
     withCtx(o, (ctx) => {
-      const l = ctx.db.prepare('SELECT plugin_root FROM launches ORDER BY created_ms DESC LIMIT 1').get();
-      if (l && existsSync(path.join(l.plugin_root, 'skills'))) roots.push(['newest launch copy', path.join(l.plugin_root, 'skills')]);
+      const l = ctx.db.prepare('SELECT plugin_root, plugin_version FROM launches ORDER BY created_ms DESC LIMIT 1').get();
+      if (l && l.plugin_version !== pluginVersion()) older = l.plugin_version;
+      else if (l && existsSync(path.join(l.plugin_root, 'skills'))) roots.push(['newest launch copy', path.join(l.plugin_root, 'skills')]);
     }, { readOnly: true });
   }
   let ok = true;
@@ -958,6 +1051,7 @@ function cmdSkillsStatus(o) {
     ok = ok && r.ok;
     say(`${r.ok ? 'OK  ' : 'DRIFT'} ${label}: ${r.checked} protected blocks checked${r.ok ? '' : `; ${r.mismatches.join('; ')}`} (${dir})`);
   }
+  if (older) say(`NOTE  the last session used leetcode-learn ${older}, and this is ${pluginVersion()}: its skills are not compared. The next session uses the skills of this version.`);
   return ok ? 0 : 1;
 }
 
@@ -972,11 +1066,10 @@ const HANDLERS = {
   'auth refresh': cmdAuthRefresh,
   'auth check': cmdAuthCheck,
   'catalog build': cmdCatalogBuild,
-  'catalog audit': cmdCatalogAudit,
   'catalog status': cmdCatalogStatus,
   'core list': cmdCoreList,
   'core show': cmdCoreShow,
-  'core apply': cmdCoreApply,
+  'core use': cmdCoreUse,
   report: cmdReport,
   study: cmdStudy,
   'learn start': (o) => runLearn(o, learnStart),

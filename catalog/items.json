@@ -117,9 +117,7 @@
           "from_approach": "brute",
           "to_approach": "hash"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "contains-duplicate",
@@ -239,9 +237,7 @@
           "from_approach": "brute",
           "to_approach": "set"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "valid-anagram",
@@ -295,9 +291,7 @@
           "from_approach": "sort",
           "to_approach": "count"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "group-anagrams",
@@ -386,9 +380,7 @@
           "from_approach": "sorted-key",
           "to_approach": "count-key"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "top-k-frequent-elements",
@@ -494,9 +486,7 @@
           "from_approach": "sort",
           "to_approach": "bucket"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "first-missing-positive",
@@ -561,9 +551,7 @@
           "from_approach": "set",
           "to_approach": "marking"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "find-all-numbers-disappeared-in-an-array",
@@ -622,9 +610,7 @@
           "from_approach": "set",
           "to_approach": "negate"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "find-the-duplicate-number",
@@ -706,9 +692,7 @@
           "from_approach": "set",
           "to_approach": "floyd"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "isomorphic-strings",
@@ -823,9 +807,7 @@
           "skill": "hashing"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "two-sum-ii-input-array-is-sorted",
@@ -939,9 +921,7 @@
           "from_approach": "brute",
           "to_approach": "two-pointers"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "3sum",
@@ -1039,9 +1019,7 @@
           "from_approach": "brute",
           "to_approach": "sort-two-pointers"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "3sum-closest",
@@ -1093,9 +1071,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "container-with-most-water",
@@ -1148,9 +1124,7 @@
           "from_approach": "brute",
           "to_approach": "two-pointers"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "trapping-rain-water",
@@ -1238,9 +1212,7 @@
           "from_approach": "brute",
           "to_approach": "prefix-max"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "remove-duplicates-from-sorted-array",
@@ -1336,9 +1308,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "boats-to-save-people",
@@ -1419,9 +1389,7 @@
           "skill": "two-pointers"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "linked-list-cycle",
@@ -1482,9 +1450,7 @@
           "from_approach": "set",
           "to_approach": "floyd"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "remove-nth-node-from-end-of-list",
@@ -1537,9 +1503,7 @@
           "skill": "linked-list"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "longest-palindromic-substring",
@@ -1646,9 +1610,7 @@
           "skill": "dp-2d"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "palindromic-substrings",
@@ -1755,9 +1717,7 @@
           "skill": "two-pointers"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "longest-substring-without-repeating-characters",
@@ -1814,9 +1774,7 @@
           "from_approach": "brute",
           "to_approach": "window"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "longest-repeating-character-replacement",
@@ -1893,9 +1851,7 @@
           "from_approach": "brute",
           "to_approach": "window"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "permutation-in-string",
@@ -1973,9 +1929,7 @@
           "from_approach": "recount",
           "to_approach": "window"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "minimum-window-substring",
@@ -2035,9 +1989,7 @@
           "from_approach": "brute",
           "to_approach": "window"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "fruit-into-baskets",
@@ -2111,9 +2063,7 @@
           "skill": "sliding-window"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "subarrays-with-k-different-integers",
@@ -2166,9 +2116,7 @@
           "skill": "sliding-window"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "count-number-of-nice-subarrays",
@@ -2216,9 +2164,7 @@
           "skill": "prefix-sum"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "maximum-average-subarray-i",
@@ -2291,9 +2237,7 @@
           "from_approach": "recompute",
           "to_approach": "window"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "grumpy-bookstore-owner",
@@ -2371,9 +2315,7 @@
           "from_approach": "recompute",
           "to_approach": "prefix"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "range-sum-query-immutable",
@@ -2427,9 +2369,7 @@
           "from_approach": "loop",
           "to_approach": "prefix"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "range-sum-query-2d-immutable",
@@ -2522,9 +2462,7 @@
           "from_approach": "loop",
           "to_approach": "prefix-2d"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "matrix-block-sum",
@@ -2596,9 +2534,7 @@
           "from_approach": "loop",
           "to_approach": "prefix-2d"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "product-of-array-except-self",
@@ -2651,9 +2587,7 @@
           "from_approach": "brute",
           "to_approach": "prefix-suffix"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "subarray-sum-equals-k",
@@ -2711,9 +2645,7 @@
           "from_approach": "brute",
           "to_approach": "prefix-hash"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "contiguous-array",
@@ -2771,9 +2703,7 @@
           "from_approach": "brute",
           "to_approach": "prefix-balance"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "car-pooling",
@@ -2873,9 +2803,7 @@
           "from_approach": "per-stop",
           "to_approach": "difference"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "corporate-flight-bookings",
@@ -2928,9 +2856,7 @@
           "from_approach": "per-flight",
           "to_approach": "difference"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "binary-search",
@@ -2964,9 +2890,7 @@
           "skill": "binary-search"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "search-insert-position",
@@ -3039,9 +2963,7 @@
           "from_approach": "walk",
           "to_approach": "lower-bound"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "search-in-rotated-sorted-array",
@@ -3117,9 +3039,7 @@
           "from_approach": "scan",
           "to_approach": "rotated"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "search-in-rotated-sorted-array-ii",
@@ -3149,9 +3069,7 @@
           "skill": "binary-search"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "find-minimum-in-rotated-sorted-array",
@@ -3226,9 +3144,7 @@
           "from_approach": "scan",
           "to_approach": "rotated"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "time-based-key-value-store",
@@ -3340,9 +3256,7 @@
           "from_approach": "walk-back",
           "to_approach": "treemap"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "koko-eating-bananas",
@@ -3395,9 +3309,7 @@
           "from_approach": "scan",
           "to_approach": "bs-answer"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "capacity-to-ship-packages-within-d-days",
@@ -3450,9 +3362,7 @@
           "from_approach": "scan",
           "to_approach": "bs-answer"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "split-array-largest-sum",
@@ -3499,9 +3409,7 @@
           "skill": "binary-search-answer"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "minimum-number-of-days-to-make-m-bouquets",
@@ -3531,9 +3439,7 @@
           "skill": "binary-search-answer"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "magnetic-force-between-two-balls",
@@ -3568,9 +3474,7 @@
           "skill": "binary-search-answer"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "kth-smallest-element-in-a-sorted-matrix",
@@ -3617,9 +3521,7 @@
           "skill": "binary-search-answer"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "valid-parentheses",
@@ -3674,9 +3576,7 @@
           "skill": "stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "evaluate-reverse-polish-notation",
@@ -3751,9 +3651,7 @@
           "skill": "stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "decode-string",
@@ -3836,9 +3734,7 @@
           "skill": "stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "simplify-path",
@@ -3893,9 +3789,7 @@
           "skill": "stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "asteroid-collision",
@@ -3973,9 +3867,7 @@
           "skill": "stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "min-stack",
@@ -4009,9 +3901,7 @@
           "skill": "design"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "daily-temperatures",
@@ -4064,9 +3954,7 @@
           "from_approach": "brute",
           "to_approach": "mono-stack"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "largest-rectangle-in-histogram",
@@ -4119,9 +4007,7 @@
           "from_approach": "brute",
           "to_approach": "mono-stack"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "online-stock-span",
@@ -4151,9 +4037,7 @@
           "skill": "monotonic-stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "car-fleet",
@@ -4188,9 +4072,7 @@
           "skill": "monotonic-stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "sliding-window-maximum",
@@ -4264,9 +4146,7 @@
           "from_approach": "brute",
           "to_approach": "deque"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "shortest-subarray-with-sum-at-least-k",
@@ -4344,9 +4224,7 @@
           "skill": "monotonic-stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "jump-game-vi",
@@ -4431,9 +4309,7 @@
           "from_approach": "dp",
           "to_approach": "deque"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "reverse-linked-list",
@@ -4482,9 +4358,7 @@
           "skill": "linked-list"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "merge-two-sorted-lists",
@@ -4535,9 +4409,7 @@
           "skill": "linked-list"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "reorder-list",
@@ -4592,9 +4464,7 @@
           "skill": "linked-list"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "add-two-numbers",
@@ -4626,9 +4496,7 @@
           "skill": "linked-list"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "copy-list-with-random-pointer",
@@ -4677,9 +4545,7 @@
           "skill": "linked-list"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "merge-k-sorted-lists",
@@ -4753,9 +4619,7 @@
           "skill": "linked-list"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "kth-largest-element-in-an-array",
@@ -4836,9 +4700,7 @@
           "from_approach": "sort",
           "to_approach": "quickselect"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "k-closest-points-to-origin",
@@ -4919,9 +4781,7 @@
           "from_approach": "sort",
           "to_approach": "quickselect"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "task-scheduler",
@@ -4981,9 +4841,7 @@
           "skill": "hashing"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "find-median-from-data-stream",
@@ -5040,9 +4898,7 @@
           "from_approach": "insort",
           "to_approach": "two-heaps"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "sliding-window-median",
@@ -5119,9 +4975,7 @@
           "skill": "sliding-window"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "ipo",
@@ -5179,9 +5033,7 @@
           "from_approach": "rescan",
           "to_approach": "sort-heap"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "furthest-building-you-can-reach",
@@ -5215,9 +5067,7 @@
           "skill": "heap"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "merge-intervals",
@@ -5251,9 +5101,7 @@
           "skill": "intervals"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "insert-interval",
@@ -5302,9 +5150,7 @@
           "skill": "intervals"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "teemo-attacking",
@@ -5332,9 +5178,7 @@
           "skill": "intervals"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "number-of-flowers-in-full-bloom",
@@ -5414,9 +5258,7 @@
           "from_approach": "brute",
           "to_approach": "offline-sweep"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "my-calendar-i",
@@ -5469,9 +5311,7 @@
           "from_approach": "list-scan",
           "to_approach": "ordered"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "minimum-interval-to-include-each-query",
@@ -5533,9 +5373,7 @@
           "from_approach": "brute",
           "to_approach": "offline-heap"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "non-overlapping-intervals",
@@ -5589,9 +5427,7 @@
           "skill": "greedy"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "minimum-number-of-arrows-to-burst-balloons",
@@ -5626,9 +5462,7 @@
           "skill": "greedy"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "jump-game",
@@ -5674,9 +5508,7 @@
           "skill": "greedy"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "gas-station",
@@ -5721,9 +5553,7 @@
           "skill": "greedy"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "partition-labels",
@@ -5758,9 +5588,7 @@
           "skill": "greedy"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "assign-cookies",
@@ -5795,9 +5623,7 @@
           "skill": "greedy"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "hand-of-straights",
@@ -5853,9 +5679,7 @@
           "skill": "greedy"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "maximum-subarray",
@@ -5900,9 +5724,7 @@
           "skill": "dp-1d"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "maximum-depth-of-binary-tree",
@@ -5953,9 +5775,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "invert-binary-tree",
@@ -6006,9 +5826,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "binary-tree-maximum-path-sum",
@@ -6038,9 +5856,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "house-robber-iii",
@@ -6091,9 +5907,7 @@
           "skill": "dp-1d"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "binary-tree-level-order-traversal",
@@ -6144,9 +5958,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "binary-tree-right-side-view",
@@ -6193,9 +6005,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "count-good-nodes-in-binary-tree",
@@ -6225,9 +6035,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "sum-root-to-leaf-numbers",
@@ -6257,9 +6065,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "lowest-common-ancestor-of-a-binary-tree",
@@ -6312,9 +6118,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "construct-binary-tree-from-preorder-and-inorder-traversal",
@@ -6367,9 +6171,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "validate-binary-search-tree",
@@ -6416,9 +6218,7 @@
           "skill": "bst"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "kth-smallest-element-in-a-bst",
@@ -6475,9 +6275,7 @@
           "from_approach": "recursive",
           "to_approach": "iterative"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "binary-search-tree-iterator",
@@ -6535,9 +6333,7 @@
           "from_approach": "flatten",
           "to_approach": "stack"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "lowest-common-ancestor-of-a-binary-search-tree",
@@ -6582,9 +6378,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "insert-into-a-binary-search-tree",
@@ -6616,9 +6410,7 @@
           "skill": "bst"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "convert-sorted-array-to-binary-search-tree",
@@ -6652,9 +6444,7 @@
           "skill": "tree-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "minimum-absolute-difference-in-bst",
@@ -6684,9 +6474,7 @@
           "skill": "bst"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "range-sum-of-bst",
@@ -6716,9 +6504,7 @@
           "skill": "bst"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "implement-trie-prefix-tree",
@@ -6752,9 +6538,7 @@
           "skill": "trie"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "design-add-and-search-words-data-structure",
@@ -6806,9 +6590,7 @@
           "skill": "trie"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "word-search-ii",
@@ -6858,9 +6640,7 @@
           "skill": "trie"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "maximum-xor-of-two-numbers-in-an-array",
@@ -6912,9 +6692,7 @@
           "skill": "trie"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "subsets",
@@ -6970,9 +6748,7 @@
           "skill": "bit-manipulation"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "subsets-ii",
@@ -7007,9 +6783,7 @@
           "skill": "backtracking"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "permutations",
@@ -7040,9 +6814,7 @@
           "skill": "backtracking"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "combination-sum",
@@ -7073,9 +6845,7 @@
           "skill": "backtracking"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "n-queens",
@@ -7106,9 +6876,7 @@
           "skill": "backtracking"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "generate-parentheses",
@@ -7139,9 +6907,7 @@
           "skill": "backtracking"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "word-search",
@@ -7176,9 +6942,7 @@
           "skill": "backtracking"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "beautiful-arrangement",
@@ -7209,9 +6973,7 @@
           "skill": "backtracking"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "number-of-islands",
@@ -7295,9 +7057,7 @@
           "skill": "union-find"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "clone-graph",
@@ -7362,9 +7122,7 @@
           "skill": "graph-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "pacific-atlantic-water-flow",
@@ -7429,9 +7187,7 @@
           "from_approach": "per-cell",
           "to_approach": "reverse"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "01-matrix",
@@ -7509,9 +7265,7 @@
           "from_approach": "per-cell",
           "to_approach": "multi-bfs"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "word-ladder",
@@ -7550,9 +7304,7 @@
           "skill": "graph-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "open-the-lock",
@@ -7591,9 +7343,7 @@
           "skill": "graph-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "shortest-path-visiting-all-nodes",
@@ -7656,9 +7406,7 @@
           "from_approach": "permutations",
           "to_approach": "bfs-mask"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "is-graph-bipartite",
@@ -7705,9 +7453,7 @@
           "skill": "union-find"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "possible-bipartition",
@@ -7741,9 +7487,7 @@
           "skill": "graph-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "redundant-connection",
@@ -7798,9 +7542,7 @@
           "skill": "union-find"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "detect-cycles-in-2d-grid",
@@ -7855,9 +7597,7 @@
           "skill": "union-find"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "course-schedule",
@@ -7920,9 +7660,7 @@
           "skill": "graph-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "course-schedule-ii",
@@ -7977,9 +7715,7 @@
           "skill": "graph-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "minimum-height-trees",
@@ -8026,9 +7762,7 @@
           "skill": "topological-sort"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "find-all-possible-recipes-from-given-supplies",
@@ -8067,9 +7801,7 @@
           "skill": "topological-sort"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "longest-increasing-path-in-a-matrix",
@@ -8148,9 +7880,7 @@
           "from_approach": "plain-dfs",
           "to_approach": "memo"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "accounts-merge",
@@ -8212,9 +7942,7 @@
           "skill": "graph-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "checking-existence-of-edge-length-limited-paths",
@@ -8277,9 +8005,7 @@
           "from_approach": "bfs-per-query",
           "to_approach": "offline-uf"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "remove-max-number-of-edges-to-keep-graph-fully-traversable",
@@ -8309,9 +8035,7 @@
           "skill": "union-find"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "bricks-falling-when-hit",
@@ -8380,9 +8104,7 @@
           "from_approach": "dfs-per-hit",
           "to_approach": "reverse-uf"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "number-of-good-paths",
@@ -8439,9 +8161,7 @@
           "skill": "union-find"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "network-delay-time",
@@ -8492,9 +8212,7 @@
           "skill": "weighted-graph"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "cheapest-flights-within-k-stops",
@@ -8562,9 +8280,7 @@
           "skill": "weighted-graph"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "path-with-maximum-probability",
@@ -8598,9 +8314,7 @@
           "skill": "weighted-graph"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "find-the-city-with-the-smallest-number-of-neighbors-at-a-threshold-distance",
@@ -8652,9 +8366,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "min-cost-to-connect-all-points",
@@ -8706,9 +8418,7 @@
           "skill": "weighted-graph"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "find-critical-and-pseudo-critical-edges-in-minimum-spanning-tree",
@@ -8743,9 +8453,7 @@
           "skill": "weighted-graph"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "climbing-stairs",
@@ -8841,9 +8549,7 @@
           "from_approach": "table",
           "to_approach": "rolling"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "house-robber",
@@ -8939,9 +8645,7 @@
           "from_approach": "table",
           "to_approach": "rolling"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "decode-ways",
@@ -9017,9 +8721,7 @@
           "from_approach": "memo",
           "to_approach": "table"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "word-break",
@@ -9127,9 +8829,7 @@
           "from_approach": "memo",
           "to_approach": "table"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "partition-array-for-maximum-sum",
@@ -9159,9 +8859,7 @@
           "skill": "dp-1d"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "best-time-to-buy-and-sell-stock-with-cooldown",
@@ -9207,9 +8905,7 @@
           "skill": "dp-1d"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "longest-increasing-subsequence",
@@ -9267,9 +8963,7 @@
           "from_approach": "quadratic",
           "to_approach": "patience"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "russian-doll-envelopes",
@@ -9337,9 +9031,7 @@
           "from_approach": "quadratic",
           "to_approach": "patience"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "coin-change",
@@ -9403,9 +9095,7 @@
           "skill": "graph-traversal"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "unique-paths",
@@ -9473,9 +9163,7 @@
           "from_approach": "table",
           "to_approach": "rolling"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "longest-common-subsequence",
@@ -9577,9 +9265,7 @@
           "from_approach": "table",
           "to_approach": "rolling"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "interleaving-string",
@@ -9631,9 +9317,7 @@
           "skill": "dp-2d"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "burst-balloons",
@@ -9663,9 +9347,7 @@
           "skill": "dp-2d"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "partition-equal-subset-sum",
@@ -9758,9 +9440,7 @@
           "from_approach": "table-2d",
           "to_approach": "rolling"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "target-sum",
@@ -9833,9 +9513,7 @@
           "from_approach": "plain",
           "to_approach": "memo"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "coin-change-ii",
@@ -9888,9 +9566,7 @@
           "from_approach": "table-2d",
           "to_approach": "rolling"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "find-the-shortest-superstring",
@@ -9949,9 +9625,7 @@
           "from_approach": "permutations",
           "to_approach": "bitmask-dp"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "single-number",
@@ -10036,9 +9710,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "missing-number",
@@ -10155,9 +9827,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "number-of-1-bits",
@@ -10204,9 +9874,7 @@
           "skill": "bit-manipulation"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "counting-bits",
@@ -10260,9 +9928,7 @@
           "skill": "dp-1d"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "sum-of-two-integers",
@@ -10292,9 +9958,7 @@
           "skill": "bit-manipulation"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "hamming-distance",
@@ -10324,9 +9988,7 @@
           "skill": "bit-manipulation"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "rotate-image",
@@ -10373,9 +10035,7 @@
           "skill": "math-geometry"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "spiral-matrix",
@@ -10422,9 +10082,7 @@
           "skill": "math-geometry"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "set-matrix-zeroes",
@@ -10483,9 +10141,7 @@
           "from_approach": "marker-sets",
           "to_approach": "first-row-col"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "game-of-life",
@@ -10541,9 +10197,7 @@
           "skill": "bit-manipulation"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "add-binary",
@@ -10596,9 +10250,7 @@
           "from_approach": "concat",
           "to_approach": "builder"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "multiply-strings",
@@ -10629,9 +10281,7 @@
           "skill": "math-geometry"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "powx-n",
@@ -10669,9 +10319,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "lru-cache",
@@ -10733,9 +10381,7 @@
           "skill": "design"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "lfu-cache",
@@ -10770,9 +10416,7 @@
           "skill": "design"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "insert-delete-getrandom-o1",
@@ -10811,9 +10455,7 @@
           "skill": "design"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "insert-delete-getrandom-o1-duplicates-allowed",
@@ -10852,9 +10494,7 @@
           "skill": "design"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "design-a-stack-with-increment-operation",
@@ -10905,9 +10545,7 @@
           "skill": "design"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "design-browser-history",
@@ -10952,9 +10590,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "number-of-recent-calls",
@@ -11020,9 +10656,7 @@
           "skill": "binary-search"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "range-sum-query-mutable",
@@ -11084,9 +10718,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "count-of-smaller-numbers-after-self",
@@ -11151,9 +10783,7 @@
           "skill": null
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "contains-duplicate-iii",
@@ -11233,9 +10863,7 @@
           "from_approach": "window-scan",
           "to_approach": "ordered-window"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "pairs-of-songs-with-total-durations-divisible-by-60",
@@ -11317,9 +10945,7 @@
           "from_approach": "brute",
           "to_approach": "remainder-lookup"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "first-unique-character-in-a-string",
@@ -11330,8 +10956,6 @@
       "pool": "general",
       "variant_group": null,
       "verified": true,
-      "audited": false,
-      "approaches_complete": false,
       "approaches": [
         {
           "id": "brute",
@@ -11442,8 +11066,6 @@
       "pool": "transfer_reserve",
       "variant_group": null,
       "verified": true,
-      "audited": false,
-      "approaches_complete": false,
       "approaches": [
         {
           "id": "count",
@@ -11496,8 +11118,6 @@
       "pool": "transfer_reserve",
       "variant_group": null,
       "verified": true,
-      "audited": false,
-      "approaches_complete": false,
       "approaches": [
         {
           "id": "brute",
@@ -11663,9 +11283,7 @@
           "skill": "binary-search"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "successful-pairs-of-spells-and-potions",
@@ -11774,9 +11392,7 @@
           "from_approach": "brute",
           "to_approach": "sort-sweep"
         }
-      ],
-      "audited": false,
-      "approaches_complete": false
+      ]
     },
     {
       "slug": "removing-stars-from-a-string",
@@ -11831,9 +11447,7 @@
           "skill": "stack"
         }
       ],
-      "transforms": [],
-      "audited": false,
-      "approaches_complete": false
+      "transforms": []
     },
     {
       "slug": "reverse-vowels-of-a-string",
@@ -11844,8 +11458,6 @@
       "pool": "general",
       "variant_group": null,
       "verified": true,
-      "audited": false,
-      "approaches_complete": false,
       "approaches": [
         {
           "id": "two-pointers",

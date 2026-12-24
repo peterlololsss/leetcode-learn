@@ -22,8 +22,9 @@ import { readCookie } from './lib/secrets.js';
 import { upstreamHash } from './lib/integrity.js';
 import { simulationOn, optionValue } from './lib/inSession.js';
 import { VERSION } from './lib/util.js';
+import { rebuildFailedText } from './lib/learnctl/ops.js';
 import { pathToFileURL } from 'node:url';
-import { createAuthRecovery } from './lib/auth-refresh.js';
+import { createAuthRecovery, pendingForSite } from './lib/auth-refresh.js';
 
 // Simulation plans only problems the mock judge serves. A launch copy (learnctl study) ships no test/, so no filter there.
 const MOCK_SLUGS = existsSync(MOCK_UPSTREAM) ? (await import(pathToFileURL(MOCK_UPSTREAM).href)).MOCK_SLUGS : null;
@@ -57,10 +58,10 @@ function makeUpstream(entry, site, cookie) {
   });
 }
 
-function tutorRecovery(home, site, context, upstream) {
+function tutorRecovery(home, site, context, upstream, credential = () => readCookie(site)) {
   return createAuthRecovery({
     home, site, verify: async () => {
-      if (!readCookie(site)) throw new Error('The updated credential is unavailable.');
+      if (!credential()) throw new Error('The updated credential is unavailable.');
       return (await upstream().userStatus()).isSignedIn;
     },
     isActive: (scope) => {
@@ -72,8 +73,14 @@ function tutorRecovery(home, site, context, upstream) {
   });
 }
 
+function openHome(home) {
+  const ctx = makeCtx({ home });
+  if (ctx.rebuildError) process.stderr.write(`tutor: ${rebuildFailedText(ctx.rebuildError)}\n`);
+  return ctx;
+}
+
 function serveIsolated() {
-  const ctx = makeCtx({ home: learnHome(env) });
+  const ctx = openHome(learnHome(env));
   ctx.simSlugs = MOCK_SLUGS;
   const v = validateLaunch(ctx.db, env.LEARN_LAUNCH_ID, { pluginRoot: PLUGIN_ROOT, now: Date.now() });
   ctx.launchOk = v.ok;
@@ -146,10 +153,12 @@ function servePlugin() {
 
   // Tutor tools reach this proxy only after the Claude PreToolUse attestation is validated.
   const site = optionValue(env.LEETCODE_SITE) || 'global';
-  const recovery = tutorRecovery(home, site, () => ctx, () => upstream);
+  const option = optionValue(env.TUTOR_LEETCODE_SESSION);
+  const credential = () => simulation ? null : readCookie(site) || option;
+  const recovery = tutorRecovery(home, site, () => ctx, () => upstream, credential);
   const upstream = lazyUpstream(
     (cookie) => makeUpstream(simulation ? MOCK_UPSTREAM : pinnedEntry, site, cookie),
-    () => simulation ? null : readCookie(site) || optionValue(env.TUTOR_LEETCODE_SESSION),
+    credential,
     { onAuthFailure: recovery.failed },
   );
 
@@ -167,7 +176,7 @@ function servePlugin() {
 
   function ensureTutor() {
     if (tutor) return tutor;
-    ctx = makeCtx({ home });
+    ctx = openHome(home);
     ctx.simSlugs = MOCK_SLUGS;
     ctx.launchOk = false;
     ctx.launch = null;
@@ -177,6 +186,17 @@ function servePlugin() {
     ctx.premium = (optionValue(env.LEETCODE_PREMIUM) ?? String(Boolean(cfg.premium))) === 'true';
     tutor = createTutor(ctx, { upstream, launchFor, recovery });
     return tutor;
+  }
+
+  // A sign-in entered in the plugin's options arrives with a restarted tutor, and no store announces it. The hook
+  // refuses Run and Submit until it is checked, so check it now instead of waiting for a call.
+  if (option && !simulation && existsSync(homePaths(home).db)) {
+    try {
+      if (pendingForSite(home, site).length && !readCookie(site) && !checkUpstream()) {
+        ensureTutor();
+        recovery.checkOnce();
+      }
+    } catch { /* the notice stays, and the next tutor call works as before */ }
   }
 
   const server = serveStdio({

@@ -1,5 +1,5 @@
 // Teaching content for a trial core: the rung-1 rule for official hints, the rung-1 order (core hint, filtered
-// official hint, fixed prompt), curated worked examples and the entry scaffold's fallbacks.
+// official hint, the techniques of the passing approaches), curated worked examples and the entry scaffold's fallbacks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -44,10 +44,16 @@ test('officialHintCheck: images, complexity, named structures and instructions a
   for (const t of ['How can a palindrome you already found help you find a larger one?', 'The input is sorted. Where do equal values sit?']) {
     assert.deepEqual(officialHintCheck(db, 'two-sum', t), { ok: true, reason: null }, t);
   }
+  // Small conditions no longer add up to a rejection: the limits restated pass, and so does a hint in small formulas
+  // (a known limit; no judge reads a hint before it is served).
+  for (const t of ['Mind the limits: `1 <= len(nums) <= 60000`, `1 <= nums[i] <= 100` and `1 <= k <= 1000`.',
+    'If `x > limit`, no range holds it. When is `total % k == 0`? Compare `total - peak` with `k * 2`.']) {
+    assert.deepEqual(officialHintCheck(db, 'two-sum', t), { ok: true, reason: null }, t);
+  }
   db.close();
 });
 
-test('rung 1: the applied core hint first, then an official hint that passes, then a fixed prompt', () => {
+test('rung 1: the applied core hint first, then an official hint that passes, then the techniques with level 1 limits', () => {
   const db = catalogDb();
   const good = { hints: ['How can a palindrome you already found help you find a larger one?'] };
   const bad = { hints: ['Use a hash map to remember complements.'] };
@@ -57,7 +63,10 @@ test('rung 1: the applied core hint first, then an official hint that passes, th
   r = rungContent(db, 'two-sum', 1, bad);
   assert.equal(r.source, 'rung_spec');
   assert.equal(r.official_hint_dropped, 'names_structure_or_technique');
-  assert.doesNotMatch(r.text, /hash|pair with a target sum/i, 'no technique cue as a fallback');
+  assert.equal('text' in r, false, 'no ready sentence');
+  assert.deepEqual(r.approaches, rungContent(db, 'two-sum', 2, null).approaches, 'the list of hint 2');
+  assert.match(r.instructions, /never say a technique's name or its invariant/);
+  assert.ok(r.must_not.includes('the technique name'));
   r = rungContent(db, 'two-sum', 1, { hints: [] });
   assert.equal(r.source, 'rung_spec');
   assert.equal('official_hint_dropped' in r, false);
@@ -68,6 +77,11 @@ test('rung 1: the applied core hint first, then an official hint that passes, th
   assert.deepEqual([r.source, r.text], ['core', CORE.rung1_hints['two-sum']], 'the audited core hint wins over an official one');
   r = rungContent(db, 'lru-cache', 1, good);
   assert.equal(r.source, 'official', 'items outside the core keep the filtered official hint');
+
+  // Nothing recorded for the problem: no hint 1 or 2 is made up.
+  db.exec("DELETE FROM settings WHERE key = 'rung1_hints'; UPDATE item_approach SET passes = 'false' WHERE slug = 'two-sum'");
+  assert.deepEqual([rungContent(db, 'two-sum', 1, bad), rungContent(db, 'two-sum', 2, bad)], [null, null]);
+  assert.equal(rungContent(db, 'two-sum', 1, good).source, 'official');
   db.close();
 });
 

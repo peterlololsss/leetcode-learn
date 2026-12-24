@@ -11305,7 +11305,6 @@
       "from": "skill.binary-search-answer",
       "to": "skill.binary-search",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11313,7 +11312,6 @@
       "from": "skill.monotonic-stack",
       "to": "skill.stack",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11321,7 +11319,6 @@
       "from": "skill.bst",
       "to": "skill.tree-traversal",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11329,7 +11326,6 @@
       "from": "skill.trie",
       "to": "skill.tree-traversal",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11337,7 +11333,6 @@
       "from": "skill.backtracking",
       "to": "skill.tree-traversal",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11345,7 +11340,6 @@
       "from": "skill.topological-sort",
       "to": "skill.graph-traversal",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11353,7 +11347,6 @@
       "from": "skill.union-find",
       "to": "skill.graph-traversal",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11361,7 +11354,6 @@
       "from": "skill.weighted-graph",
       "to": "skill.graph-traversal",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11369,7 +11361,6 @@
       "from": "skill.weighted-graph",
       "to": "skill.heap",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11377,7 +11368,6 @@
       "from": "skill.dp-1d",
       "to": "skill.backtracking",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11385,7 +11375,6 @@
       "from": "skill.dp-2d",
       "to": "skill.dp-1d",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -11393,1121 +11382,961 @@
       "from": "skill.sliding-window",
       "to": "skill.two-pointers",
       "source": "curriculum:research-03",
-      "audited": false,
       "strength": "hard"
     },
     {
       "type": "variant_of",
       "from": "ds.bst",
       "to": "ds.binary-tree",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "ds.hash-set",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "ds.deque",
       "to": "ds.queue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "ds.ordered-map",
       "to": "ds.bst",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "ds.linked-list-doubly",
       "to": "ds.linked-list-singly",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "ds.binary-heap",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "ds.union-find",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "ds.hash-map",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.hash-seen-lookup",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.hash-seen-lookup",
       "to": "ds.hash-set",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.frequency-count",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.frequency-count",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.canonical-key-grouping",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.canonical-key-grouping",
       "to": "impl.hashable-keys",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.in-place-index-marking",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.two-pointers-opposite",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.two-pointers-same-direction",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.fast-slow-pointers",
       "to": "ds.linked-list-singly",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.sliding-window-fixed",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.sliding-window-fixed",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.sliding-window-variable",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.window-exactly-k-via-at-most",
       "to": "tech.sliding-window-variable",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-range-sum",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-hash-count",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-hash-count",
       "to": "tech.prefix-range-sum",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-hash-count",
       "to": "tech.hash-seen-lookup",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-sum-2d",
       "to": "ds.grid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-sum-2d",
       "to": "tech.prefix-range-sum",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.difference-array",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.difference-array",
       "to": "tech.prefix-range-sum",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-bounds",
       "to": "impl.binary-search-template",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-bounds",
       "to": "impl.overflow-safe-mid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-rotated",
       "to": "tech.binary-search-bounds",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-on-answer",
       "to": "tech.binary-search-bounds",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-on-answer",
       "to": "skill.greedy",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.stack-matching",
       "to": "ds.stack",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.stack-expression-eval",
       "to": "ds.stack",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.stack-expression-eval",
       "to": "ds.string",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.monotonic-stack-next-greater",
       "to": "ds.stack",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.monotonic-deque-window",
       "to": "ds.deque",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.ll-reverse",
       "to": "ds.linked-list-singly",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.ll-dummy-splice",
       "to": "ds.linked-list-singly",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.ll-dummy-splice",
       "to": "impl.sentinel-dummy-node",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.heap-top-k",
       "to": "ds.binary-heap",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.heap-top-k",
       "to": "impl.heapq-idioms",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.heap-k-way-merge",
       "to": "ds.binary-heap",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.heap-k-way-merge",
       "to": "impl.heapq-idioms",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.two-heaps-median",
       "to": "ds.binary-heap",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.quickselect",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.interval-merge",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.interval-sweep-events",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.greedy-earliest-end",
       "to": "an.exchange-argument",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.greedy-max-reach",
       "to": "an.exchange-argument",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.greedy-sorted-choice",
       "to": "an.exchange-argument",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.greedy-sorted-choice",
       "to": "mod.sort-to-expose-structure",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-dfs-postorder",
       "to": "ds.binary-tree",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-dfs-postorder",
       "to": "impl.python-recursion-limit",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-bfs-level",
       "to": "ds.queue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-bfs-level",
       "to": "ds.binary-tree",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-dfs-topdown-state",
       "to": "ds.binary-tree",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-dfs-topdown-state",
       "to": "impl.copy-on-record",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-lca",
       "to": "tech.tree-dfs-postorder",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-build-from-traversals",
       "to": "ds.binary-tree",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-build-from-traversals",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bst-inorder",
       "to": "ds.bst",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bst-inorder",
       "to": "impl.iterative-dfs-stack",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bst-range-bounds",
       "to": "ds.bst",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.trie-prefix-insert-search",
       "to": "ds.trie",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.trie-guided-dfs",
       "to": "ds.trie",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.trie-guided-dfs",
       "to": "tech.backtrack-grid-search",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-subsets",
       "to": "impl.copy-on-record",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-permutations",
       "to": "impl.copy-on-record",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-combinations",
       "to": "impl.copy-on-record",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-constraint-placement",
       "to": "ds.hash-set",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-grid-search",
       "to": "ds.grid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-grid-search",
       "to": "impl.grid-neighbors-bounds",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bfs-shortest-unweighted",
       "to": "ds.queue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bfs-shortest-unweighted",
       "to": "ds.graph-representation",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bfs-shortest-unweighted",
       "to": "impl.bfs-visit-on-enqueue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.graph-components",
       "to": "ds.graph-representation",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.graph-components",
       "to": "ds.grid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.graph-components",
       "to": "impl.grid-neighbors-bounds",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.multi-source-bfs",
       "to": "tech.bfs-shortest-unweighted",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.multi-source-bfs",
       "to": "ds.queue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.cycle-detect-directed",
       "to": "ds.graph-representation",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.cycle-detect-undirected",
       "to": "ds.union-find",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.cycle-detect-undirected",
       "to": "ds.graph-representation",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bipartite-coloring",
       "to": "ds.graph-representation",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bipartite-coloring",
       "to": "ds.queue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.kahn-topo-order",
       "to": "ds.queue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.kahn-topo-order",
       "to": "ds.graph-representation",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.uf-connectivity",
       "to": "ds.union-find",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dijkstra",
       "to": "ds.binary-heap",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dijkstra",
       "to": "ds.graph-representation",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dijkstra",
       "to": "impl.heapq-idioms",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bellman-ford-k-edges",
       "to": "ds.graph-representation",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.minimum-spanning-tree",
       "to": "ds.union-find",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.minimum-spanning-tree",
       "to": "ds.binary-heap",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-top-down-memo",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-top-down-memo",
       "to": "impl.hashable-keys",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-linear-recurrence",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-state-machine",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-lis",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-lis",
       "to": "tech.binary-search-bounds",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-partition",
       "to": "ds.hash-set",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-partition",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-grid-paths",
       "to": "ds.grid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-two-sequence",
       "to": "ds.grid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-01-knapsack",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-unbounded-knapsack",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-interval",
       "to": "ds.grid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.xor-cancellation",
       "to": "math.xor-identities",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.xor-cancellation",
       "to": "ds.bitmask",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bit-counting-masks",
       "to": "ds.bitmask",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.matrix-traversal-rotation",
       "to": "ds.grid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.digit-arithmetic",
       "to": "ds.string",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.design-lru",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.design-lru",
       "to": "ds.linked-list-doubly",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.design-augmented-stack",
       "to": "ds.stack",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.design-randomized-set",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.design-randomized-set",
       "to": "ds.hash-map",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.grid-as-graph",
       "to": "tech.graph-components",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.grid-as-graph",
       "to": "tech.bfs-shortest-unweighted",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.grid-as-graph",
       "to": "tech.multi-source-bfs",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.grid-as-graph",
       "to": "ds.grid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.state-space-bfs",
       "to": "tech.bfs-shortest-unweighted",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.state-space-bfs",
       "to": "skill.graph-traversal",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.dependencies-as-dag",
       "to": "tech.kahn-topo-order",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.dependencies-as-dag",
       "to": "tech.cycle-detect-directed",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.dependencies-as-dag",
       "to": "skill.topological-sort",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.intervals-as-events",
       "to": "tech.interval-sweep-events",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.intervals-as-events",
       "to": "tech.difference-array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.intervals-as-events",
       "to": "tech.interval-merge",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.search-the-answer",
       "to": "tech.binary-search-on-answer",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.search-the-answer",
       "to": "skill.binary-search-answer",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.dp-state-design",
       "to": "skill.dp-1d",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.dp-state-design",
       "to": "skill.dp-2d",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.dp-state-design",
       "to": "tech.dp-top-down-memo",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.reverse-the-process",
       "to": "tech.multi-source-bfs",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.reverse-the-process",
       "to": "tech.dp-grid-paths",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.reverse-the-process",
       "to": "tech.uf-connectivity",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.complement-lookup",
       "to": "tech.hash-seen-lookup",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.complement-lookup",
       "to": "tech.prefix-hash-count",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.sort-to-expose-structure",
       "to": "tech.two-pointers-opposite",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.sort-to-expose-structure",
       "to": "tech.interval-merge",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.sort-to-expose-structure",
       "to": "tech.greedy-earliest-end",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.sort-to-expose-structure",
       "to": "tech.greedy-sorted-choice",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.sort-to-expose-structure",
       "to": "tech.uf-connectivity",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.count-not-enumerate",
       "to": "tech.frequency-count",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.count-not-enumerate",
       "to": "tech.prefix-hash-count",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.count-not-enumerate",
       "to": "tech.monotonic-stack-next-greater",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.count-not-enumerate",
       "to": "skill.dp-1d",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.augment-graph-state",
       "to": "tech.bfs-shortest-unweighted",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.augment-graph-state",
       "to": "tech.dijkstra",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.augment-graph-state",
       "to": "tech.bellman-ford-k-edges",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.bitmask-state",
       "to": "ds.bitmask",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.bitmask-state",
       "to": "tech.bfs-shortest-unweighted",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "cue_for",
       "from": "mod.bitmask-state",
       "to": "skill.dp-2d",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "requires",
       "from": "tech.dijkstra",
       "to": "ds.binary-heap",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -12515,7 +12344,6 @@
       "from": "tech.prefix-hash-count",
       "to": "tech.prefix-range-sum",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -12523,7 +12351,6 @@
       "from": "tech.window-exactly-k-via-at-most",
       "to": "tech.sliding-window-variable",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -12531,7 +12358,6 @@
       "from": "tech.monotonic-deque-window",
       "to": "ds.deque",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -12539,7 +12365,6 @@
       "from": "tech.uf-connectivity",
       "to": "ds.union-find",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -12547,7 +12372,6 @@
       "from": "tech.trie-guided-dfs",
       "to": "ds.trie",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -12555,7 +12379,6 @@
       "from": "tech.design-lru",
       "to": "ds.linked-list-doubly",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -12563,7 +12386,6 @@
       "from": "tech.binary-search-rotated",
       "to": "tech.binary-search-bounds",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "hard"
     },
     {
@@ -12571,7 +12393,6 @@
       "from": "tech.sliding-window-variable",
       "to": "tech.sliding-window-fixed",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12579,7 +12400,6 @@
       "from": "tech.prefix-sum-2d",
       "to": "tech.prefix-range-sum",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12587,7 +12407,6 @@
       "from": "tech.difference-array",
       "to": "tech.prefix-range-sum",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12595,7 +12414,6 @@
       "from": "tech.canonical-key-grouping",
       "to": "tech.frequency-count",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12603,7 +12421,6 @@
       "from": "tech.in-place-index-marking",
       "to": "tech.hash-seen-lookup",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12611,7 +12428,6 @@
       "from": "tech.expand-around-center",
       "to": "tech.two-pointers-opposite",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12619,7 +12435,6 @@
       "from": "tech.fast-slow-pointers",
       "to": "tech.two-pointers-same-direction",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12627,7 +12442,6 @@
       "from": "tech.stack-expression-eval",
       "to": "tech.stack-matching",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12635,7 +12449,6 @@
       "from": "tech.monotonic-deque-window",
       "to": "tech.monotonic-stack-next-greater",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12643,7 +12456,6 @@
       "from": "tech.ll-reverse",
       "to": "tech.ll-dummy-splice",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12651,7 +12463,6 @@
       "from": "tech.heap-k-way-merge",
       "to": "tech.heap-top-k",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12659,7 +12470,6 @@
       "from": "tech.two-heaps-median",
       "to": "tech.heap-top-k",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12667,7 +12477,6 @@
       "from": "tech.quickselect",
       "to": "tech.heap-top-k",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12675,7 +12484,6 @@
       "from": "tech.interval-sweep-events",
       "to": "tech.interval-merge",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12683,7 +12491,6 @@
       "from": "tech.tree-lca",
       "to": "tech.tree-dfs-postorder",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12691,7 +12498,6 @@
       "from": "tech.tree-build-from-traversals",
       "to": "tech.tree-dfs-postorder",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12699,7 +12505,6 @@
       "from": "tech.tree-dfs-topdown-state",
       "to": "tech.tree-dfs-postorder",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12707,7 +12512,6 @@
       "from": "tech.backtrack-combinations",
       "to": "tech.backtrack-subsets",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12715,7 +12519,6 @@
       "from": "tech.backtrack-permutations",
       "to": "tech.backtrack-subsets",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12723,7 +12526,6 @@
       "from": "tech.backtrack-constraint-placement",
       "to": "tech.backtrack-combinations",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12731,7 +12533,6 @@
       "from": "tech.multi-source-bfs",
       "to": "tech.bfs-shortest-unweighted",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12739,7 +12540,6 @@
       "from": "tech.bipartite-coloring",
       "to": "tech.graph-components",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12747,7 +12547,6 @@
       "from": "tech.cycle-detect-directed",
       "to": "tech.graph-components",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12755,7 +12554,6 @@
       "from": "tech.cycle-detect-undirected",
       "to": "tech.graph-components",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12763,7 +12561,6 @@
       "from": "tech.bfs-shortest-unweighted",
       "to": "tech.graph-components",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12771,7 +12568,6 @@
       "from": "tech.bellman-ford-k-edges",
       "to": "tech.dijkstra",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12779,7 +12575,6 @@
       "from": "tech.dp-linear-recurrence",
       "to": "tech.dp-top-down-memo",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12787,7 +12582,6 @@
       "from": "tech.dp-state-machine",
       "to": "tech.dp-linear-recurrence",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12795,7 +12589,6 @@
       "from": "tech.dp-lis",
       "to": "tech.dp-linear-recurrence",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12803,7 +12596,6 @@
       "from": "tech.dp-partition",
       "to": "tech.dp-linear-recurrence",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12811,7 +12603,6 @@
       "from": "tech.dp-two-sequence",
       "to": "tech.dp-grid-paths",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12819,7 +12610,6 @@
       "from": "tech.dp-unbounded-knapsack",
       "to": "tech.dp-01-knapsack",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12827,7 +12617,6 @@
       "from": "tech.dp-interval",
       "to": "tech.dp-two-sequence",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12835,7 +12624,6 @@
       "from": "tech.design-randomized-set",
       "to": "tech.design-augmented-stack",
       "source": "llm_proposed",
-      "audited": false,
       "strength": "soft"
     },
     {
@@ -12843,7 +12631,6 @@
       "from": "tech.window-exactly-k-via-at-most",
       "to": "tech.sliding-window-variable",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.8
     },
     {
@@ -12851,7 +12638,6 @@
       "from": "tech.prefix-hash-count",
       "to": "tech.prefix-range-sum",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.5
     },
     {
@@ -12859,7 +12645,6 @@
       "from": "tech.dijkstra",
       "to": "ds.binary-heap",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.5
     },
     {
@@ -12867,7 +12652,6 @@
       "from": "tech.monotonic-deque-window",
       "to": "ds.deque",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.5
     },
     {
@@ -12875,7 +12659,6 @@
       "from": "tech.uf-connectivity",
       "to": "ds.union-find",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.8
     },
     {
@@ -12883,7 +12666,6 @@
       "from": "tech.trie-guided-dfs",
       "to": "ds.trie",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.5
     },
     {
@@ -12891,7 +12673,6 @@
       "from": "tech.design-lru",
       "to": "ds.linked-list-doubly",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.8
     },
     {
@@ -12899,7 +12680,6 @@
       "from": "tech.binary-search-rotated",
       "to": "tech.binary-search-bounds",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.5
     },
     {
@@ -12907,7 +12687,6 @@
       "from": "tech.two-heaps-median",
       "to": "ds.binary-heap",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.5
     },
     {
@@ -12915,7 +12694,6 @@
       "from": "tech.heap-k-way-merge",
       "to": "ds.binary-heap",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.4
     },
     {
@@ -12923,7 +12701,6 @@
       "from": "tech.kahn-topo-order",
       "to": "ds.queue",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.3
     },
     {
@@ -12931,7 +12708,6 @@
       "from": "tech.bfs-shortest-unweighted",
       "to": "ds.queue",
       "source": "llm_proposed",
-      "audited": false,
       "weight": 0.3
     },
     {
@@ -12939,7 +12715,6 @@
       "from": "tech.sliding-window-variable",
       "to": "tech.prefix-hash-count",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "A window needs validity monotone in size (non-negative values). With negatives or an exact-sum count, use prefix sums plus a hash map."
     },
     {
@@ -12947,7 +12722,6 @@
       "from": "tech.bfs-shortest-unweighted",
       "to": "tech.graph-components",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "BFS pops nodes in distance order, so first arrival is shortest. DFS order says nothing about distance; use it for reachability and components."
     },
     {
@@ -12955,7 +12729,6 @@
       "from": "tech.greedy-sorted-choice",
       "to": "tech.dp-unbounded-knapsack",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Greedy is correct only when an exchange argument holds (canonical coins). Otherwise take the minimum over all choices with DP."
     },
     {
@@ -12963,7 +12736,6 @@
       "from": "tech.dp-01-knapsack",
       "to": "tech.dp-unbounded-knapsack",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "In a 1-D table, 0-1 knapsack loops capacity downward so each item is used once; unbounded loops upward to allow reuse."
     },
     {
@@ -12971,7 +12743,6 @@
       "from": "tech.backtrack-subsets",
       "to": "tech.backtrack-permutations",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Subsets fix order with a start index and record every node; permutations try every unused element at each level and record full-length paths."
     },
     {
@@ -12979,7 +12750,6 @@
       "from": "tech.backtrack-subsets",
       "to": "tech.backtrack-combinations",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Subsets record at every recursion node; combinations record only when the size or sum target is met, and prune beyond it."
     },
     {
@@ -12987,7 +12757,6 @@
       "from": "tech.backtrack-combinations",
       "to": "tech.backtrack-permutations",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Combinations treat {1,2} and {2,1} as one (start index); permutations count both orders (used array)."
     },
     {
@@ -12995,7 +12764,6 @@
       "from": "tech.dijkstra",
       "to": "tech.bfs-shortest-unweighted",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "BFS is correct only when all edges cost the same; Dijkstra handles unequal nonnegative weights using a min-heap."
     },
     {
@@ -13003,7 +12771,6 @@
       "from": "tech.dijkstra",
       "to": "tech.bellman-ford-k-edges",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Dijkstra needs nonnegative weights and ignores edge counts; Bellman-Ford tolerates negative weights and caps the number of edges by rounds."
     },
     {
@@ -13011,7 +12778,6 @@
       "from": "ds.binary-heap",
       "to": "ds.ordered-map",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "A heap gives only the extreme cheaply; an ordered map also supports floor, ceiling, arbitrary deletion and sorted iteration in O(log n)."
     },
     {
@@ -13019,7 +12785,6 @@
       "from": "tech.cycle-detect-directed",
       "to": "tech.cycle-detect-undirected",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Directed: a back edge to a gray node on the current stack. Undirected: any visited neighbour except the parent, or an edge inside one union-find set."
     },
     {
@@ -13027,7 +12792,6 @@
       "from": "tech.two-pointers-opposite",
       "to": "tech.sliding-window-variable",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Converging pointers compare a pair from both ends of sorted data; a window moves both ends rightward and maintains an aggregate over the range between them."
     },
     {
@@ -13035,7 +12799,6 @@
       "from": "tech.binary-search-bounds",
       "to": "tech.binary-search-on-answer",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Index search locates a position in a given sorted array; answer search guesses a value and runs a feasibility check that is monotone."
     },
     {
@@ -13043,7 +12806,6 @@
       "from": "tech.heap-top-k",
       "to": "tech.quickselect",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "A size-k heap streams in O(n log k) with O(k) memory; quickselect needs all data in memory, averages O(n), and degrades without random pivots."
     },
     {
@@ -13051,7 +12813,6 @@
       "from": "tech.monotonic-stack-next-greater",
       "to": "tech.monotonic-deque-window",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "The stack answers next or previous greater per element; the deque also expires indices from the front as a window slides."
     },
     {
@@ -13059,7 +12820,6 @@
       "from": "tech.bst-inorder",
       "to": "tech.bst-range-bounds",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "In-order compares each key with the previously visited key; bounds pass an allowed (low, high) interval down each path."
     },
     {
@@ -13067,7 +12827,6 @@
       "from": "tech.kahn-topo-order",
       "to": "tech.cycle-detect-directed",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Kahn peels zero in-degree nodes and detects a cycle by leftover nodes; DFS colouring finds a back edge and outputs reverse post-order."
     },
     {
@@ -13075,7 +12834,6 @@
       "from": "tech.uf-connectivity",
       "to": "tech.graph-components",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Union-find handles edges arriving over time with interleaved connectivity queries; DFS or BFS needs the whole graph but also yields paths and distances."
     },
     {
@@ -13083,7 +12841,6 @@
       "from": "tech.dp-top-down-memo",
       "to": "tech.dp-linear-recurrence",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Memoization computes only reachable states in recursion order; tabulation needs an explicit order but avoids recursion depth and allows rolling arrays."
     },
     {
@@ -13091,7 +12848,6 @@
       "from": "tech.interval-merge",
       "to": "tech.greedy-earliest-end",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Merging sorts by start and unions overlaps into coverage; maximum disjoint selection sorts by end and keeps the earliest finisher."
     },
     {
@@ -13099,7 +12855,6 @@
       "from": "tech.sliding-window-fixed",
       "to": "tech.sliding-window-variable",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "A fixed window has a given length k: add one, remove one. A variable window grows and shrinks on a validity condition."
     },
     {
@@ -13107,7 +12862,6 @@
       "from": "tech.fast-slow-pointers",
       "to": "tech.hash-seen-lookup",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Both detect a repeat. A hash set costs O(n) memory and works on any structure; Floyd needs exactly one successor per state and uses O(1) memory."
     },
     {
@@ -13115,7 +12869,6 @@
       "from": "ds.stack",
       "to": "ds.queue",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "LIFO versus FIFO: a stack gives depth-first order and matching of nested pairs; a queue gives breadth-first, arrival order."
     },
     {
@@ -13123,7 +12876,6 @@
       "from": "tech.backtrack-subsets",
       "to": "tech.dp-01-knapsack",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Backtracking lists every subset (2^n). When only a count or an optimum over sums is asked, knapsack DP aggregates subsets by sum."
     },
     {
@@ -13131,7 +12883,6 @@
       "from": "ds.hash-map",
       "to": "ds.ordered-map",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Hash map: O(1) average, no order. Ordered map: O(log n) per operation but sorted iteration and floor or ceiling queries."
     },
     {
@@ -13139,7 +12890,6 @@
       "from": "tech.expand-around-center",
       "to": "tech.dp-interval",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Both find palindromes in O(n^2). Center expansion needs O(1) space for substrings; interval DP is needed for subsequences."
     },
     {
@@ -13147,7 +12897,6 @@
       "from": "tech.two-pointers-opposite",
       "to": "tech.hash-seen-lookup",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Converging pointers need sorted data; on unsorted input where original indices are returned, use a hash map of seen values."
     },
     {
@@ -13155,7 +12904,6 @@
       "from": "tech.prefix-range-sum",
       "to": "tech.difference-array",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Prefix sums answer range queries on static values; a difference array applies range updates and then rebuilds values with one prefix pass."
     },
     {
@@ -13163,7 +12911,6 @@
       "from": "tech.tree-bfs-level",
       "to": "tech.tree-dfs-topdown-state",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "BFS processes a whole level at once (per-level answers, minimum depth); top-down DFS carries one root-to-node path's state."
     },
     {
@@ -13171,7 +12918,6 @@
       "from": "tech.tree-dfs-postorder",
       "to": "tech.tree-dfs-topdown-state",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Post-order combines children's results on the way up; top-down passes ancestors' state on the way down."
     },
     {
@@ -13179,7 +12925,6 @@
       "from": "tech.dp-lis",
       "to": "tech.dp-two-sequence",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "LIS orders one sequence against itself (dp over one index); LCS and edit distance align two sequences (dp over two prefix lengths)."
     },
     {
@@ -13187,393 +12932,337 @@
       "from": "tech.heap-top-k",
       "to": "tech.frequency-count",
       "source": "llm_proposed",
-      "audited": false,
       "discriminator": "Counting tallies occurrences; a heap then ranks them. Bucket counts can replace the heap when frequencies are bounded by n."
     },
     {
       "type": "variant_of",
       "from": "tech.window-exactly-k-via-at-most",
       "to": "tech.sliding-window-variable",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "tech.multi-source-bfs",
       "to": "tech.bfs-shortest-unweighted",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "tech.binary-search-rotated",
       "to": "tech.binary-search-bounds",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "tech.prefix-sum-2d",
       "to": "tech.prefix-range-sum",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "tech.dp-state-machine",
       "to": "tech.dp-linear-recurrence",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "tech.bst-range-bounds",
       "to": "tech.tree-dfs-topdown-state",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "tech.dp-partition",
       "to": "tech.dp-linear-recurrence",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "tech.trie-guided-dfs",
       "to": "tech.backtrack-grid-search",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "variant_of",
       "from": "tech.dp-grid-paths",
       "to": "tech.dp-linear-recurrence",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.kahn-topo-order",
       "to": "mod.dependencies-as-dag",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.multi-source-bfs",
       "to": "impl.bfs-visit-on-enqueue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.graph-components",
       "to": "impl.python-recursion-limit",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.cycle-detect-directed",
       "to": "impl.iterative-dfs-stack",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-subsets",
       "to": "ds.bitmask",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-permutations",
       "to": "ds.array",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-top-down-memo",
       "to": "impl.python-recursion-limit",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-top-down-memo",
       "to": "an.optimal-substructure",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-linear-recurrence",
       "to": "an.optimal-substructure",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.greedy-earliest-end",
       "to": "mod.sort-to-expose-structure",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.interval-merge",
       "to": "mod.sort-to-expose-structure",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.interval-sweep-events",
       "to": "mod.intervals-as-events",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-on-answer",
       "to": "mod.search-the-answer",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-on-answer",
       "to": "an.binary-search-termination",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-bounds",
       "to": "an.loop-invariant",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.sliding-window-variable",
       "to": "an.amortized",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.monotonic-stack-next-greater",
       "to": "an.amortized",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.uf-connectivity",
       "to": "an.amortized",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-hash-count",
       "to": "math.modular-fast-power",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-grid-paths",
       "to": "math.combinatorics",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.xor-cancellation",
       "to": "math.pigeonhole",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.in-place-index-marking",
       "to": "math.pigeonhole",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.fast-slow-pointers",
       "to": "math.pigeonhole",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.matrix-traversal-rotation",
       "to": "impl.grid-neighbors-bounds",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.digit-arithmetic",
       "to": "impl.string-building-cost",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.stack-expression-eval",
       "to": "impl.string-building-cost",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.ll-reverse",
       "to": "impl.sentinel-dummy-node",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.design-lru",
       "to": "impl.sentinel-dummy-node",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-bfs-level",
       "to": "impl.bfs-visit-on-enqueue",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dijkstra",
       "to": "mod.augment-graph-state",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.minimum-spanning-tree",
       "to": "an.exchange-argument",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-01-knapsack",
       "to": "mod.dp-state-design",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-two-sequence",
       "to": "mod.dp-state-design",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-interval",
       "to": "mod.dp-state-design",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-constraint-placement",
       "to": "impl.copy-on-record",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.backtrack-grid-search",
       "to": "impl.copy-on-record",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.design-randomized-set",
       "to": "impl.shared-mutable-refs",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-sum-2d",
       "to": "impl.shared-mutable-refs",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-grid-paths",
       "to": "impl.shared-mutable-refs",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.binary-search-on-answer",
       "to": "impl.overflow-safe-mid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.prefix-range-sum",
       "to": "impl.overflow-safe-mid",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.dp-lis",
       "to": "impl.binary-search-template",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.bfs-shortest-unweighted",
       "to": "mod.state-space-bfs",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.hash-seen-lookup",
       "to": "mod.complement-lookup",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.frequency-count",
       "to": "mod.count-not-enumerate",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     },
     {
       "type": "uses",
       "from": "tech.tree-dfs-postorder",
       "to": "impl.iterative-dfs-stack",
-      "source": "llm_proposed",
-      "audited": false
+      "source": "llm_proposed"
     }
   ]
 }

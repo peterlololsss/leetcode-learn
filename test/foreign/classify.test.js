@@ -5,13 +5,18 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { entryUnits, isOwnText, readTranscript, TRUSTED_ATTACHMENTS, sourceLabel } from '../../dist/lib/foreign.js';
+import { assessUnit, entryUnits, isOwnText, readTranscript, TRUSTED_ATTACHMENTS, sourceLabel } from '../../dist/lib/foreign.js';
 
 const NONCE = 'llaudit-0123456789abcdef01234567';
 const cx = () => ({ toolUses: {}, nonce: NONCE, pluginRoot: '/opt/plugins/leetcode-learn', workspace: '/home/learner/.ll/workspace' });
 const units = (e, c = cx()) => entryUnits({ e, raw: JSON.stringify(e) }, c);
 const foreign = (e, c) => units(e, c).filter((u) => !u.trusted);
 const att = (attachment) => ({ type: 'attachment', uuid: 'u1', timestamp: '2026-12-01T10:00:00Z', attachment });
+
+test('a line the learn guard writes with $.ui.log is not foreign', () => {
+  // The entry Claude Code 2.1.355 wrote for one in a terminal; a session without a terminal records none.
+  assert.deepEqual(foreign({ type: 'system', subtype: 'informational', content: 'leetcode-learn: leetcode-learn: LeetCode needs you to sign in again.', isMeta: false, level: 'notice' }), []);
+});
 
 test('instruction files, other MCP servers and other hooks are foreign; our own server and hook output are trusted', () => {
   const inst = foreign(att({ type: 'instructions', files: [
@@ -142,4 +147,14 @@ test('readTranscript reads whole lines from a byte offset and restarts on a rewr
     assert.equal(r.reset, true);
     assert.deepEqual(r.entries.map((x) => x.ref), ['c']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a text about the open problem is rated by its rules, each on its own: small conditions do not add up', () => {
+  const lctx = { phase: 'ATTEMPTING', mode: 'acquisition', format: 'solve', pre_ac: true, leak_terms: [], target_signature: [], reference_fps: [], learner_code: '', check_key: null, learner_text: [] };
+  const rcx = { matchers: [{ slug: 'two-sum', res: [/two sum/i] }], episode: { slug: 'two-sum', format: 'solve' }, lctx };
+  const level = (text) => assessUnit('Two Sum. ' + text, rcx).level;
+  assert.equal(level('Limits: `1 <= len(nums) <= 60000`, `1 <= nums[i] <= 100` and `1 <= k <= 1000`.'), 'name');
+  // A known limit: ideas in small formulas pass, because no judge reads text from other sources.
+  assert.equal(level('If `x > limit`, no range holds it. When is `total % k == 0`? Compare `total - peak` with `k * 2`.'), 'name');
+  assert.equal(level('If the left end reaches the right end, reset the total to zero and move on. Whenever a value is larger than the limit, skip it and start again after it.'), 'partial');
 });

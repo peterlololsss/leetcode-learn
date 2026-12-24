@@ -3,12 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, DAY, HASH_TWO_SUM, HASHING_SOLUTIONS } from './harness.js';
 import { instantiate, isActive } from '../../dist/lib/checks/index.js';
-import { templateById, templates as allTemplates, readCatalog, installCatalog } from '../../dist/lib/catalog.js';
+import { templateById, templates as allTemplates, installCatalog } from '../../dist/lib/catalog.js';
 import { rebuild } from '../../dist/lib/projector.js';
-import { readCore, coreOverlay } from '../../dist/lib/learnctl/core.js';
+import { loadCatalog } from '../../dist/lib/learnctl/core.js';
 import { CATALOG_DIR } from '../../dist/lib/paths.js';
 import { checkCtx, pickCheck, keyDigest, buildPlan } from '../../dist/lib/planner.js';
 import { targetNode } from '../../dist/lib/content.js';
+import { appendEvent, SRC } from '../../dist/lib/events.js';
 
 function seedLearned(s, skills) {
   for (const k of skills) {
@@ -55,7 +56,7 @@ test('a probe cannot start after another episode in the same session', async () 
     let r = await s.call('start_episode', { item: 'two-sum' });
     assert.equal(r.ok, true);
     s.say('park this one please');
-    r = await s.call('close_episode', { episode_id: r.episode_id, reason: 'parked' });
+    r = await s.call('close_episode', { episode_id: r.episode_id, reason: 'parked', asked: 'park this one please' });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.outcome, 'parked');
     r = await s.call('start_episode', { item: probe.planned_item_id });
@@ -249,9 +250,7 @@ test('a node whose only check is an embargoed fixed task is not announced as due
 // back once as scaffolded practice, and within a skill the technique with the easiest open item comes first.
 function coreSetup(goal, maxDiag = 2) {
   const s = setup({ settings: { max_diagnostics_per_session: maxDiag, goal_skills: goal } });
-  const cat = readCatalog(CATALOG_DIR, null);
-  cat.overlay = coreOverlay(null, readCore('arrays-strings'), { auditor: 'sim', nowMs: s.now() });
-  installCatalog(s.db, cat, { nowMs: s.now() });
+  installCatalog(s.db, loadCatalog(CATALOG_DIR), { nowMs: s.now() });
   s.ctx.simulation = false;
   s.ctx.params = { ...s.ctx.params, fringe_choices_max: 10 };
   rebuild(s.db, s.ctx);
@@ -276,8 +275,10 @@ async function placementThenClose(s, skill, how) {
     } else if (how === 'reveal') {
       s.advance(60 * 60_000);
       s.say('please show me the solution');
-      const rv = await s.call('reveal', { episode_id: id });
-      assert.ok(rv.ok !== false, JSON.stringify(rv));
+      const rv = await s.call('reveal', { episode_id: id, asked: 'please show me the solution' });
+      assert.equal(rv.code, 'diagnostic', 'a placement check never shows a solution');
+      // Older logs hold reveals in placement episodes; the plan must still honour them.
+      appendEvent(s.db, s.ctx, { type: 'reveal', actor: 'agent', source: SRC.tutor, capture: 'observed', attested: 1, session_id: s.sessionId, episode_id: id, slug: entry.slug, payload: { topic_id: '42', learner_confirmed: true } });
       await s.call('close_episode', { episode_id: id, reason: 'timeout' });
     } else if (how === 'ac') {
       s.write(id, 'class Solution:\n    def solve(self, s):\n        st = []\n        for c in s:\n            st.append(c)\n        return not st\n');

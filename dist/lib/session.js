@@ -1,24 +1,39 @@
 // Process context and INV-21 (inert outside learnctl): launch lookup, session binding, attestation.
 import { realpathSync, existsSync } from 'node:fs';
-import { openDb, migrate, getMeta } from './db.js';
-import { homePaths } from './paths.js';
+import { openDb, migrate, requireSchema, getMeta } from './db.js';
+import { homePaths, pluginVersion, PLUGIN_ROOT } from './paths.js';
 import { loadParams, paramsHash } from './params.js';
+import { rebuildIfOutdated } from './projector.js';
+import { upgradeHome } from './upgrade.js';
 
 /**
- * Open $LEARN_HOME and build the context every writer passes around.
- * @param {{home: string, now?: () => number, env?: object, readOnly?: boolean}} o
+ * Open $LEARN_HOME and build the context every writer passes around. Records that another version of the plugin built are
+ * computed again first, unless `replay` is false. A home from an earlier schema is brought to this one first, unless
+ * `upgrade` is false. Hooks have seconds, so they set both to false and leave the work to learnctl and the tutor.
+ * `ctx.rebuildError` says why computing again failed just now, and `ctx.upgraded` what an upgrade just did.
+ * @param {{home: string, now?: () => number, env?: object, readOnly?: boolean, replay?: boolean, upgrade?: boolean}} o
+ * @throws {HomeError} the home has another schema and cannot be used now; nothing in it was changed
  */
-export function makeCtx({ home, now = () => Date.now(), env = process.env, readOnly = false }) {
+export function makeCtx({ home, now = () => Date.now(), env = process.env, readOnly = false, replay = !readOnly, upgrade = !readOnly }) {
   const paths = homePaths(home);
   const db = openDb(paths.db, { readOnly });
-  if (!readOnly) migrate(db, { nowMs: now() });
-  const params = loadParams(paths.params);
-  return {
-    home, paths, db, params, paramsHash: paramsHash(params), now, env,
-    simulation: false, launch: null,
-    learnerUuid: getMeta(db, 'learner_uuid', 'anonymous'),
-    close() { try { db.close(); } catch { /* closed */ } },
-  };
+  try {
+    const params = loadParams(paths.params);
+    const ctx = {
+      home, paths, db, params, paramsHash: paramsHash(params), now, env,
+      simulation: false, launch: null,
+      close() { try { db.close(); } catch { /* closed */ } },
+    };
+    ctx.upgraded = upgrade ? upgradeHome(ctx) : null;
+    if (readOnly) requireSchema(db);
+    else migrate(db, { nowMs: now() });
+    ctx.learnerUuid = getMeta(db, 'learner_uuid', 'anonymous');
+    ctx.rebuildError = ctx.upgraded?.rebuildError ?? (replay ? rebuildIfOutdated(db, ctx) : null);
+    return ctx;
+  } catch (e) {
+    db.close();
+    throw e;
+  }
 }
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
@@ -54,6 +69,18 @@ export function findInSessionLaunch(db, sessionId, { pluginRoot, now }) {
   if (!row) return { ok: false, reason: 'learn mode is off in this session' };
   if (pluginRoot && real(row.plugin_root) !== real(pluginRoot)) return { ok: false, reason: 'plugin root mismatch' };
   return { ok: true, launch: row };
+}
+
+/**
+ * Did an update of the plugin end learn mode in this agent session? Its launch is still open, but another version of the
+ * plugin made it, or one whose folder is gone. (A second copy of this same version is not an update.) The launch does not
+ * go on under the new version: the conversation holds the skills and rules of the old one, and its results would be filed
+ * under a version that did not produce them.
+ */
+export function endedByUpdate(db, sessionId, { pluginRoot, now }) {
+  const { launch } = findInSessionLaunch(db, sessionId, { now });
+  // The folder alone does not tell: a plugin that runs from a marketplace folder is updated in place.
+  return Boolean(launch) && (launch.plugin_version !== pluginVersion(pluginRoot || PLUGIN_ROOT) || !existsSync(launch.plugin_root));
 }
 
 /**

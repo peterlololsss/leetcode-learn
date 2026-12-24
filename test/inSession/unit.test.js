@@ -5,10 +5,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, readFileSync, realpathSync, existsSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { parseLearnCommand, transcriptHasAssistantTurns, gateDecision, learnerNamedPaths, pluginOptions, simulationOn, TUTOR_TOOL } from '../../dist/lib/inSession.js';
 import { learnHome, PLUGIN_ROOT } from '../../dist/lib/paths.js';
-import { openDb, migrate, SCHEMA_VERSION } from '../../dist/lib/db.js';
+import { openDb, migrate, schemaVersion, SCHEMA_VERSION, OldSchemaError, NewSchemaError } from '../../dist/lib/db.js';
 import { materializePlugin } from '../../dist/lib/learnctl/launch.js';
 
 test('the learn command: namespaced and bare, start and stop, nothing else', () => {
@@ -101,6 +100,49 @@ test('the gate: allow and deny table', () => {
     deny('Glob', { pattern: path.join(home, 'run', '*') });
     deny('Glob', { pattern: `${dir}/**/state.db` });
     allow('Glob', { pattern: `${path.join(home, 'workspace')}/**/*.py` });
+    allow('Glob', { pattern: path.join(home, 'workspace', '**', '*.py') }, { home, cwd: project, named: [] });
+    deny('Glob', { pattern: path.join(dir, '**', 'state.db') });
+    deny('Glob', { pattern: path.join(path.parse(dir).root, '**', 'state.db') });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the gate answers for Claude Code only inside the workspace, wherever a path really leads', () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'll-allow-')));
+  try {
+    const home = path.join(dir, 'data', 'leetcode-learn');
+    const ws = path.join(home, 'workspace');
+    const ep = path.join(ws, 'ep_1');
+    const file = path.join(ep, 'solution.py');
+    const project = path.join(dir, 'project');
+    mkdirSync(ep, { recursive: true });
+    mkdirSync(project);
+    mkdirSync(ws + '-other');
+    for (const f of [file, path.join(home, 'state.db'), path.join(project, 'notes.md'), path.join(ws + '-other', 'x.py')]) writeFileSync(f, 'x');
+    symlinkSync(project, path.join(ws, 'link'), 'junction');
+    symlinkSync(ws, path.join(dir, 'way in'), 'junction');
+    symlinkSync(home, path.join(dir, 'home link'), 'junction');
+    const o = { home, cwd: project, named: [project] };
+    const allowed = (tool, input, oo = o) => Boolean(gateDecision(tool, input, oo).allow);
+    for (const [tool, input, oo] of [
+      ['Read', { file_path: file }], ['Read', { file_path: path.join(ep, '..', 'ep_1', 'solution.py') }], ['Read', { file_path: path.join(dir, 'way in', 'ep_1', 'solution.py') }],
+      ['Read', { file_path: file }, { ...o, home: path.join(dir, 'home link') }],
+      ['Glob', { pattern: '**/*.py', path: ws }], ['Glob', { pattern: path.join(ws, '**', '*.py') }], ['Glob', { pattern: '*.{py,js}', path: ep }], ['Grep', { pattern: 'a/../b', path: ep }],
+    ]) assert.equal(allowed(tool, input, oo), true, `${tool} ${JSON.stringify(input)}`);
+    for (const [tool, input] of [
+      ['Read', {}], ['Read', { file_path: path.join(project, 'notes.md') }], ['Read', { file_path: path.join(home, 'state.db') }],
+      ['Read', { file_path: ep + path.sep + ['..', '..', 'state.db'].join(path.sep) }], ['Read', { file_path: path.join(ws + '-other', 'x.py') }],
+      ['Read', { file_path: path.join(ws, 'link', 'notes.md') }], ['Read', { file_path: path.join(ws, 'link', 'not there') }], ['Read', { file_path: path.join(ep, 'not there') }],
+      ['Read', { file_path: path.join('ep_1', 'solution.py') }],
+      ['Glob', { pattern: '*', path: path.join(ws, 'link') }], ['Glob', { pattern: 'link/*', path: ws }], ['Glob', { pattern: '*/../../*', path: ws }], ['Glob', { pattern: `{${project},x}/*`, path: ws }],
+      ['Glob', { pattern: '~/*', path: ws }], ['Glob', { pattern: path.join(project, '*'), path: ws }], ['Glob', { pattern: '*' }], ['Grep', { pattern: 'x' }], ['Grep', { pattern: 'x', path: home }], ['Grep', { pattern: 'x', path: path.join(ws, 'link') }],
+      ['Write', { file_path: file }], ['Edit', { file_path: file }], ['MultiEdit', { file_path: file }], ['NotebookEdit', { notebook_path: file }], ['Bash', { command: `cat ${file}` }], ['PowerShell', { command: `cat ${file}` }], ['Skill', { skill: 'leetcode-learn:tutor-session' }], ['ToolSearch', {}],
+    ]) assert.equal(allowed(tool, input), false, `${tool} ${JSON.stringify(input)}`);
+    for (const t of ['Write', 'Edit', 'Bash']) assert.equal(gateDecision(t, { file_path: file }, o).deny, true, t);
+    if (process.platform === 'win32') {
+      assert.equal(allowed('Read', { file_path: file.toUpperCase() }), true, 'one file, whatever the letter case');
+      assert.equal(allowed('Read', { file_path: file.replaceAll('\\', '/') }), true);
+      for (const f of [path.join(home, 'STATE.DB'), `\\\\?\\${path.join(home, 'state.db')}`, `\\\\?\\${ep}\\..\\..\\state.db`, `${ep}/../..\\state.db`]) assert.equal(allowed('Read', { file_path: f }), false, f);
+    } else assert.equal(allowed('Read', { file_path: ep + '\\..\\..\\state.db' }), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -151,35 +193,26 @@ test('plugin options and simulation as hooks and the tutor see them; unset or un
 });
 
 test('learner home: LEARN_HOME, else the plugin data directory, else ~/.leetcode-learn', () => {
-  assert.equal(learnHome({ LEARN_HOME: '/a/home', CLAUDE_PLUGIN_DATA: '/p/data' }), '/a/home');
-  assert.equal(learnHome({ CLAUDE_PLUGIN_DATA: '/p/data' }), '/p/data');
+  assert.equal(learnHome({ LEARN_HOME: '/a/home', CLAUDE_PLUGIN_DATA: '/p/data' }), path.resolve('/a/home'));
+  assert.equal(learnHome({ CLAUDE_PLUGIN_DATA: '/p/data' }), path.resolve('/p/data'));
   assert.equal(learnHome({}), path.join(homedir(), '.leetcode-learn'));
 });
 
-test('migration v1 → v2 adds launches.mode, hook_attestations.launch_id and episodes.launch_mode in place', () => {
+test('migrate creates a new state.db, keeps a current one, and touches none with another schema', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'll-mig-'));
   try {
     const file = path.join(dir, 'state.db');
     let db = openDb(file);
-    migrate(db);
-    db.prepare(`INSERT INTO launches (launch_id, created_ms, agent, model_id, plugin_version, skill_tree_hash, plugin_root, expires_ms) VALUES ('old', 1, 'claude-code', 'm', '0.1.0', 'x', '/p', 2)`).run();
-    // make it a v1 file
-    for (const [t, c] of [['launches', 'mode'], ['hook_attestations', 'launch_id'], ['episodes', 'launch_mode']]) db.exec(`ALTER TABLE ${t} DROP COLUMN ${c}`);
-    db.exec('PRAGMA user_version = 1');
+    assert.equal(migrate(db), true);
+    assert.equal(migrate(db), false, 'a current file is kept');
+    for (const [v, type, text] of [[SCHEMA_VERSION - 1, OldSchemaError, /from an earlier version.*It is kept/], [SCHEMA_VERSION + 1, NewSchemaError, /newer version.*Nothing was changed/]]) {
+      db.exec(`PRAGMA user_version = ${v}`);
+      db.close();
+      db = openDb(file);
+      assert.throws(() => migrate(db), (e) => e instanceof type && text.test(e.message) && !/delete/.test(e.message));
+      assert.equal(schemaVersion(db), v);
+    }
     db.close();
-    db = openDb(file);
-    assert.equal(migrate(db), false);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-    assert.ok(SCHEMA_VERSION >= 2);
-    assert.equal(db.prepare("SELECT mode FROM launches WHERE launch_id = 'old'").get().mode, 'isolated', 'existing launches are isolated');
-    assert.ok(db.prepare('PRAGMA table_info(hook_attestations)').all().some((c) => c.name === 'launch_id'));
-    assert.ok(db.prepare('PRAGMA table_info(episodes)').all().some((c) => c.name === 'launch_mode'));
-    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, String(SCHEMA_VERSION));
-    assert.throws(() => db.prepare(`UPDATE launches SET mode = 'other'`).run(), /CHECK/);
-    db.close();
-    const ro = new DatabaseSync(file, { readOnly: true });
-    assert.equal(ro.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-    ro.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -274,5 +307,29 @@ test('learnerNamedPaths: only paths the learner typed, that exist, and never the
     const r = (p) => realpathSync(p);
     assert.deepEqual(named, [r(path.join(project, 'notes.md')), r(path.join(project, 'sub')), r(path.join(project, 'sub', 'a.py'))].sort());
     assert.deepEqual(learnerNamedPaths(path.join(dir, 'missing.jsonl'), { cwd: project, home }), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the learner sees learn start setup in one short sentence, with where it was made and a details file', async () => {
+  const { shortSetup, logSetup, tildePath } = await import('../../dist/lib/hooks.js');
+  const os = await import('node:os');
+  const notes = ['created the learner home at /h (state.db, catalog, config)', 'pinned the upstream entry from the plugin options: /a/very/long/path/build/index.js',
+    'chose the built-in core "arrays-strings" (the problem set and its approaches, checked by models and automated tests; learnctl core list shows it)'];
+  const home = path.join(os.homedir(), '.claude', 'plugins', 'data', 'leetcode-learn-x');
+  const s = shortSetup(notes, { learnerHome: home, logFile: path.join(home, 'setup-log.md') });
+  assert.equal(s, 'Created your learning data in ~/.claude/plugins/data/leetcode-learn-x; saved your LeetCode server; loaded the built-in problem set. Details: ~/.claude/plugins/data/leetcode-learn-x/setup-log.md'.replaceAll(/~\S+/g, (p) => p.replaceAll('/', path.sep)));
+  assert.ok(!s.includes('/a/very'), 'the upstream path stays in the details file');
+  assert.equal(shortSetup([]), '');
+  assert.match(shortSetup(['protected skill text differs from the shipped version; this session is excluded from study data']), /^Protected skill text differs/);
+  assert.equal(tildePath('/elsewhere/x'), '/elsewhere/x');
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'll-setup-'));
+  try {
+    const f = logSetup(dir, notes, Date.UTC(2026, 11, 10));
+    const text = readFileSync(f, 'utf8');
+    for (const n of notes) assert.ok(text.includes(`- ${n}`), 'every note is kept in full');
+    logSetup(dir, ['pinned the upstream entry from the plugin options: /x'], Date.UTC(2026, 11, 11));
+    assert.equal(readFileSync(f, 'utf8').match(/^## /gm).length, 2, 'later starts append');
+    assert.equal(logSetup(dir, [], 0), null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

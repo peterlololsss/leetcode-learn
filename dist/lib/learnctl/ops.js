@@ -2,23 +2,26 @@
 // due counts, desktop notification, discovery of other LeetCode MCP servers, config.json.
 // Environment knobs (tests and unusual installs; none of them weakens a guard):
 //   LEARNCTL_NOW_MS       fixed clock
-//   LEARNCTL_CLAUDE_BIN   the claude executable (default "claude")
+//   LEARNCTL_CLAUDE_BIN   the claude executable (default: see claude-program.js)
 //   LEARNCTL_CLAUDE_JSON  the Claude Code user config to scan read-only (default ~/.claude.json)
-//   LEARNCTL_NO_KEYCHAIN  =1: do not read the OS keychain (doctor reports the cookie as unchecked)
+//   LEARNCTL_NO_KEYCHAIN  =1: do not use the system's credential store (doctor reports the cookie as unchecked)
 //   LEARNCTL_NOTIFY_DRY   =1: print the notification instead of sending it
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, mkdtempSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import { openDb, tx, getMeta, setMeta } from '../db.js';
-import { readCatalog, installCatalog, catalogStatus } from '../catalog.js';
-import { rebuild, derivedChecksum } from '../projector.js';
+import { installCatalog, catalogStatus } from '../catalog.js';
+import { loadCatalog } from './core.js';
+import { rebuild, rebuildOrKeep, derivedChecksum, outdated, rebuildFailure } from '../projector.js';
 import { appendEvent, SRC } from '../events.js';
 import { finalizeSession } from '../audit.js';
 import { CATALOG_DIR } from '../paths.js';
-import { readCookie } from '../secrets.js';
+import { hasCookie } from '../secrets.js';
 import { pj } from '../util.js';
 import { servableDueNodes } from '../planner.js';
+import { claudeProgram } from '../claude-program.js';
+import { launchEnded } from '../host-process.js';
 
 export const HOME_DIRS = ['workspace', 'run', 'backups', 'logs', 'map'];
 export const NOTIFY_INTERVAL_MS = 12 * 3600_000;
@@ -31,7 +34,8 @@ export function clock(env = process.env) {
   return Number.isFinite(fixed) && fixed !== null ? () => fixed : () => Date.now();
 }
 
-export const claudeBin = (env = process.env) => env.LEARNCTL_CLAUDE_BIN || 'claude';
+/** The claude program, or null when it is not found. */
+export const claudeBin = (env = process.env) => claudeProgram(env);
 export const claudeJsonPath = (env = process.env) => env.LEARNCTL_CLAUDE_JSON || path.join(os.homedir(), '.claude.json');
 
 // ------------------------------------------------------------------ config.json
@@ -48,20 +52,21 @@ export function writeConfig(paths, cfg) {
 // ------------------------------------------------------------------ catalog
 
 /**
- * Read the catalog files and the audit overlay, install them, rebuild the projections from the event
- * log, and record catalog_version_changed when the version moved. One transaction.
- * @returns {{old: string|null, version: string, changed: boolean}}
+ * Read the catalog files and their review coverage, install them, rebuild the projections from the event
+ * log, and record catalog_version_changed when the version moved. One transaction. A log that cannot be replayed does
+ * not keep the catalog out: the records then stay as they were, and `rebuildError` says why.
+ * @returns {{old: string|null, version: string, changed: boolean, rebuildError: string|null}}
  */
 export function installAndRebuild(ctx, { catalogDir = CATALOG_DIR } = {}) {
   const { db } = ctx;
-  const cat = readCatalog(catalogDir, ctx.paths.catalogAudit);
+  const cat = loadCatalog(catalogDir);
   return tx(db, () => {
     const prev = catalogStatus(db);
     const old = getMeta(db, 'catalog_version') ?? (prev ? prev.catalog_version : null);
     const oldFiles = old ? pj(db.prepare('SELECT files FROM catalog_versions WHERE catalog_version = ?').get(old)?.files, {}) : {};
     installCatalog(db, cat, { nowMs: ctx.now() });
     setMeta(db, 'catalog_version', cat.version);
-    rebuild(db, ctx);
+    const rebuildError = rebuildOrKeep(db, ctx);
     const changed = old !== cat.version;
     if (changed) {
       const names = [...new Set([...Object.keys(oldFiles), ...Object.keys(cat.files)])].sort();
@@ -71,7 +76,7 @@ export function installAndRebuild(ctx, { catalogDir = CATALOG_DIR } = {}) {
         payload: { old_hash: old, new_hash: cat.version, diff_summary: { changed_files: changedFiles } },
       });
     }
-    return { old, version: cat.version, changed };
+    return { old, version: cat.version, changed, rebuildError };
   });
 }
 
@@ -82,16 +87,13 @@ export function catalogCounts(db) {
   const templates = db.prepare('SELECT spec FROM check_template').all().map((r) => pj(r.spec, {}));
   return {
     version: st ? st.catalog_version : null,
-    audited: Boolean(st && st.audited),
-    auditor: st ? st.auditor : null,
-    audited_ms: st ? st.audited_ms : null,
+    reviewed_cores: st ? st.reviewed_cores : [],
     items: n('SELECT COUNT(*) AS n FROM items'),
-    items_audited: n('SELECT COUNT(*) AS n FROM items WHERE audited = 1'),
-    items_complete: n('SELECT COUNT(*) AS n FROM items WHERE approaches_complete = 1'),
+    items_reviewed: n('SELECT COUNT(*) AS n FROM items WHERE reviewed = 1'),
     edges: n('SELECT COUNT(*) AS n FROM kc_edge'),
-    edges_audited: n('SELECT COUNT(*) AS n FROM kc_edge WHERE audited = 1'),
+    edges_live: n('SELECT COUNT(*) AS n FROM v_kc_edge'),
     templates: templates.length,
-    templates_audited: templates.filter((t) => t.audited).length,
+    templates_reviewed: templates.filter((t) => t.reviewed).length,
   };
 }
 
@@ -122,7 +124,21 @@ export function replayDiff(db, { params, paramsHash, now }) {
   }
 }
 
-const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+/** What to say when the records could not be computed again after an update. */
+export const rebuildFailedText = (reason) => `your records could not be computed again after an update of leetcode-learn (${reason}). They stay as they were, and you can go on practising`;
+
+/**
+ * Why the live records may differ from a replay without a projector bug: another version built them.
+ * @returns {{failed: boolean, text: string}|null}
+ */
+export function otherVersion(db) {
+  const f = rebuildFailure(db);
+  if (f) return { failed: true, text: `${rebuildFailedText(f.reason)}. This was tried once, by version ${f.version}. To try again, run learnctl rebuild; if that fails too, update the plugin or report this message, and keep the learner home` };
+  return outdated(db) ? { failed: false, text: 'the records were built by an earlier version of leetcode-learn. They are computed again at the next start of learn mode or study, or with learnctl rebuild' } : null;
+}
+
+/** A time as the backups' file names give it. */
+export const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
 /** Backups in backups/, oldest first. */
 export function listBackups(paths) {
@@ -170,6 +186,19 @@ export async function finalizeOne(ctx, sessionId, { reason = 'finalized' } = {})
 export function sessionKnown(db, sessionId) {
   return Boolean(db.prepare('SELECT 1 FROM events WHERE session_id = ? LIMIT 1').get(sessionId)
     || db.prepare('SELECT 1 FROM launches WHERE session_id = ? LIMIT 1').get(sessionId));
+}
+
+/**
+ * Close the open launches whose Claude Code has ended without its SessionEnd hook (killed, a crash, a power cut), so that
+ * the sweep finalizes them. With `sessionId` only that session's: a process that still runs costs a lookup. A session of a
+ * launch that was re-bound after clear, compact or fork has no launch of its own, so then every open one counts.
+ */
+export function closeEndedLaunches({ db, now }, { sessionId = null, me = null } = {}) {
+  const open = db.prepare('SELECT launch_id, session_id FROM launches WHERE closed_ms IS NULL AND expires_ms > ?').all(now());
+  const own = open.filter((l) => l.session_id === sessionId);
+  for (const l of own.length ? own : open) {
+    if (launchEnded(db, l.launch_id, me)) db.prepare('UPDATE launches SET closed_ms = ? WHERE launch_id = ? AND closed_ms IS NULL').run(now(), l.launch_id);
+  }
 }
 
 /**
@@ -270,7 +299,7 @@ export function leetServers(env = process.env) {
  * Is a cookie stored? The value is dropped immediately; it is never returned or printed.
  * @returns {{checked: boolean, present: boolean}}
  */
-export function cookiePresent(env = process.env) {
+export function cookiePresent(env = process.env, site = 'global') {
   if (env.LEARNCTL_NO_KEYCHAIN === '1') return { checked: false, present: false };
-  return { checked: true, present: readCookie() !== null };
+  return { checked: true, present: hasCookie(site) };
 }

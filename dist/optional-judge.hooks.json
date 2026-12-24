@@ -1,5 +1,5 @@
 {
-  "description": "Optional (off by default): async cheap-model leak judge for prose walk-throughs, Claude Code only. It can only downgrade evidence. Off in evaluation studies unless it runs on the same base model and is counted as harness overhead.",
+  "description": "Async cheap-model leak judge, Claude Code only. learnctl study adds it to a launch unless config.json sets leak_judge: false. It adds leaks the rules miss and answers the word rules, whose findings count only until it has read them. In an evaluation study its calls are counted as harness overhead.",
   "hooks": {
     "Stop": [
       {

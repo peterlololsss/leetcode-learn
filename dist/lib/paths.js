@@ -1,4 +1,5 @@
 // File layout of the plugin and of $LEARN_HOME.
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
@@ -13,6 +14,15 @@ export const CATALOG_DIR = path.join(PLUGIN_ROOT, 'catalog');
 export const FEATURES_SCRIPT = path.join(PLUGIN_ROOT, 'dist', 'attrib', 'features.py');
 export const SKILLS_DIR = path.join(PLUGIN_ROOT, 'skills');
 export const PROTECTED_BLOCKS = path.join(PLUGIN_ROOT, 'dist', 'protected-blocks.json');
+
+/** The plugin version from .claude-plugin/plugin.json. */
+export function pluginVersion(root = PLUGIN_ROOT, fallback = '0.0.0') {
+  try {
+    return JSON.parse(readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8')).version || fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 /** The mock LeetCode upstream used by Tier 0 simulation. */
 export const MOCK_UPSTREAM = path.join(PLUGIN_ROOT, 'test', 'mock', 'leetcode-mock.js');
@@ -38,7 +48,6 @@ export function homePaths(home) {
     map: path.join(home, 'map'),
     params: path.join(home, 'params.json'),
     config: path.join(home, 'config.json'),
-    catalogAudit: path.join(home, 'catalog-audit.json'),
   };
 }
 

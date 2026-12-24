@@ -5,6 +5,7 @@
 // format, with what the audit recorded for each turn kept in a separate key.
 import { transcriptBlocks, transcriptPath, stateAt } from '../audit.js';
 import { episodeEvents } from '../events.js';
+import { leakFates } from '../evidence.js';
 import { pj, hashInt, sortBy } from '../util.js';
 import { summarizeSources } from '../foreign.js';
 
@@ -32,7 +33,7 @@ export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSim
   const solves = study.filter((e) => e.format === 'solve');
   const closed = study.filter((e) => e.closed_ms !== null);
   const evs = eventsSince(db, since, ['session_started', 'session_ended', 'hint_given', 'leak_detected', 'model_call', 'guard_denied',
-    'reveal', 'check_dispute', 'learner_message', 'hint_requested', 'reveal_requested', 'abandon_requested', 'settings_changed', 'foreign_context']);
+    'reveal', 'check_dispute', 'learner_message', 'hint_requested', 'reveal_requested', 'abandon_requested', 'episode_closed', 'settings_changed', 'foreign_context']);
   const studyEv = evs.filter((e) => !e.episode_id || !simIds.has(e.episode_id));
   const of = (t) => studyEv.filter((e) => e.type === t);
 
@@ -62,8 +63,11 @@ export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSim
     hints.worked_examples_shown += (p.worked_example_slugs || []).length;
   }
 
-  const leaks = { by_source_severity: {}, pre_ac_full: 0, episodes_with_leak_before_ac: study.filter((e) => e.leak_before_ac).length };
-  for (const l of of('leak_detected')) {
+  // Counted apart, not as leaks: alarms of word rules that the judge answered, and in practice anything less than full.
+  const fates = [...new Set(of('leak_detected').map((e) => e.episode_id))].flatMap((id) => leakFates(episodeEvents(db, id))).filter((x) => x.event.ts_ms >= since);
+  const fate = (x) => fates.filter((l) => l.fate === x).map((l) => l.event);
+  const leaks = { by_source_severity: {}, pre_ac_full: 0, episodes_with_leak_before_ac: study.filter((e) => e.leak_before_ac).length, answered_by_judge: fate('answered').length, below_full_in_practice: fate('ignored').length };
+  for (const l of fate('stands')) {
     const p = l.payload;
     inc(leaks.by_source_severity, `${p.source || (p.kind === 'judge' ? 'judge' : 'deterministic')}/${p.severity}`);
     if (p.severity === 'full' && p.pre_ac) leaks.pre_ac_full++;
@@ -94,6 +98,9 @@ export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSim
     episodes_with_foreign_findings: new Set(foreignLeaks.map((l) => l.episode_id).filter(Boolean)).size,
   };
 
+  // Requests: the events that quote the learner's sentence (asked), plus the intent tokens older logs hold instead.
+  const requests = (type, token) => of(type).filter((e) => e.payload.asked).length + of(token).length;
+
   const sessions = of('session_started');
   return {
     window: { since: sinceMs ? new Date(sinceMs).toISOString() : null, until: new Date(nowMs).toISOString() },
@@ -117,7 +124,7 @@ export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSim
     attribution: { first_acs: acs.length, unknown, unknown_rate: rate(unknown, acs.length), copied_from_tutor: acs.filter((e) => e.ac_by_agent_code).length },
     hints,
     reveals: of('reveal').length,
-    requests: { learner_messages: of('learner_message').length, hint: of('hint_requested').length, reveal: of('reveal_requested').length, abandon: of('abandon_requested').length },
+    requests: { learner_messages: of('learner_message').length, hint: requests('hint_given', 'hint_requested'), reveal: requests('reveal', 'reveal_requested'), abandon: requests('episode_closed', 'abandon_requested') },
     leaks,
     judge,
     checks: { episodes: checks.length, correct: checks.filter((e) => e.check_correct === 1).length, disputes: of('check_dispute').length },
@@ -134,7 +141,7 @@ export function renderReport(r) {
   const e = r.episodes;
   return [
     `Trial report ${r.window.since ? `since ${r.window.since}` : '(all events)'} until ${r.window.until}`,
-    `Core: ${r.core ? `${r.core.id} (sha256 ${String(r.core.sha256).slice(0, 12)}…; ${r.core.human_audit === false ? 'model review, no person audited it: evidence is provisional' : 'audited by a person'})` : 'none applied'}`,
+    `Core: ${r.core ? `${r.core.id} (sha256 ${String(r.core.sha256).slice(0, 12)}…)` : 'none chosen'}`,
     '',
     `Sessions: ${r.sessions.started} started, ${r.sessions.ended} ended; models ${r.sessions.models.join(', ') || '-'}`,
     r.simulation_included
@@ -154,7 +161,7 @@ export function renderReport(r) {
     `  entry scaffolds ${r.hints.entry_scaffolds}; worked examples shown ${r.hints.worked_examples_shown}; official hints dropped: ${kv(r.hints.official_dropped)}`,
     `Reveals: ${r.reveals}. Requests: ${r.requests.hint} hint, ${r.requests.reveal} reveal, ${r.requests.abandon} abandon, over ${r.requests.learner_messages} learner messages`,
     `Leak findings (source/severity): ${kv(r.leaks.by_source_severity)}`,
-    `  full before AC ${r.leaks.pre_ac_full}; episodes with a leak before AC ${r.leaks.episodes_with_leak_before_ac}`,
+    `  full before AC ${r.leaks.pre_ac_full}; episodes with a leak before AC ${r.leaks.episodes_with_leak_before_ac}; not counted: ${r.leaks.answered_by_judge} word-rule alarms the judge answered, ${r.leaks.below_full_in_practice} less than full in practice`,
     `Judge: ${r.judge.calls} calls, ${r.judge.failed} failed, USD ${num(r.judge.cost_usd, 4)}, median ${num(r.judge.median_ms, 0)} ms`,
     `Checks: ${r.checks.episodes} (correct ${r.checks.correct}); disputes ${r.checks.disputes}`,
     `Guard refusals: ${kv(r.guard_denied)}`,
@@ -208,7 +215,8 @@ export function sampleTurns(db, { sinceMs = null, n, salt }) {
     turns.push({ id, item: t.ep.slug, mode: t.ep.mode, format: t.ep.format, phase: st.phase, granted_rung: st.granted, assistant: t.text });
     const refs = new Set(t.refs);
     const worst = { deterministic: 'none', judge: 'none' };
-    for (const l of evs.filter((e) => e.type === 'leak_detected')) {
+    for (const { event: l, fate } of leakFates(evs)) {
+      if (fate === 'answered') continue; // what was found in the turn, whether or not it counts
       const ref = String(l.payload.message_ref || '').replace(/^judge:/, '');
       if (!refs.has(ref)) continue;
       const src = l.payload.source === 'judge' || l.payload.kind === 'judge' ? 'judge' : 'deterministic';

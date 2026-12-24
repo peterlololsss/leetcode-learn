@@ -23,6 +23,8 @@ export function fakeEngine() {
   const store = new Map();
   const runs = [];
   const toasts = [];
+  const toastOptions = [];
+  const logs = [];
   const submitted = [];
   const waits = [];
   let sid = 's1';
@@ -44,7 +46,7 @@ export function fakeEngine() {
     },
     store: { get: async (k) => (store.has(k) ? JSON.parse(store.get(k)) : undefined), set: async (k, v) => { store.set(k, JSON.stringify(v)); return { isSet: true }; } },
     session: { id: async () => sid, info: async () => ({ transcriptPath: transcripts[sid] }), waitUntil: (p) => { waits.push(p); } },
-    ui: { toast: (t) => toasts.push(t) },
+    ui: { toast: (t, options) => toasts.push(t) && toastOptions.push(options), log: (t) => logs.push(t) },
     prompt: { submit: async (a) => { submitted.push(a); } },
   };
   const on = (name, fn) => { hooks[name] = fn; return { catch: (h) => { catches[name] = h; } }; };
@@ -58,7 +60,7 @@ export function fakeEngine() {
   };
   const base = (s, extra = {}) => ({ session_id: s, transcript_path: transcripts[s] ?? transcript(s), cwd: project, ...extra });
   return {
-    dir, data, project, hooks, catches, store, runs, toasts, submitted, waits, fire, base, transcript,
+    dir, data, project, hooks, catches, store, runs, toasts, toastOptions, logs, submitted, waits, fire, base, transcript,
     use(s) { sid = s; },
     cleanup: async () => { await Promise.allSettled(waits); rmSync(dir, { recursive: true, force: true }); },
   };

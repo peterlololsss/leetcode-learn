@@ -333,8 +333,13 @@ COMP_NODES = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
 LOOP_STMTS = (ast.For, ast.AsyncFor, ast.While)
 
 
+# Python 3.15 leaves the default ctx=Load() out of ast.dump(), but the comparisons below turn a store into a
+# load by that text. show_empty=True writes it out again.
+DUMP_ARGS = {"show_empty": True} if sys.version_info >= (3, 15) else {}
+
+
 def dump(node):
-    return ast.dump(node) if node is not None else ""
+    return ast.dump(node, **DUMP_ARGS) if node is not None else ""
 
 
 def _copy_expr(node):

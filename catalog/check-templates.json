@@ -113,8 +113,7 @@
         "reference": "ref.min_heap"
       },
       "answer_parse": "int_list",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.uf-path-compression-trace",
@@ -141,8 +140,7 @@
         "reference": "ref.union_find_pc"
       },
       "answer_parse": "int_list",
-      "time_box_s": 300,
-      "audited": false
+      "time_box_s": 300
     },
     {
       "id": "chk.next-greater-trace",
@@ -169,8 +167,7 @@
         "reference": "ref.next_greater"
       },
       "answer_parse": "int_list",
-      "time_box_s": 180,
-      "audited": false
+      "time_box_s": 180
     },
     {
       "id": "chk.deque-window-max-trace",
@@ -201,8 +198,7 @@
         "reference": "ref.window_max_deque"
       },
       "answer_parse": "int_list",
-      "time_box_s": 180,
-      "audited": false
+      "time_box_s": 180
     },
     {
       "id": "chk.binary-search-lohi-trace",
@@ -230,8 +226,7 @@
         "reference": "ref.lower_bound_trace"
       },
       "answer_parse": "int_pair_list",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.bfs-order-trace",
@@ -260,8 +255,7 @@
         "reference": "ref.bfs_order"
       },
       "answer_parse": "int_list",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.kahn-order-trace",
@@ -289,8 +283,7 @@
         "token": "cycle"
       },
       "answer_parse": "int_list",
-      "time_box_s": 300,
-      "audited": false
+      "time_box_s": 300
     },
     {
       "id": "chk.lcs-cell-trace",
@@ -313,8 +306,7 @@
         "reference": "ref.lcs_table"
       },
       "answer_parse": "int",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.bst-insert-traversal-trace",
@@ -343,8 +335,7 @@
         "field": "preorder"
       },
       "answer_parse": "int_list",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.amortized-append-cost",
@@ -368,8 +359,7 @@
         "key_ref": "ref.cost_key_table"
       },
       "answer_parse": "int_and_complexity",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.heapify-vs-pushes-cost",
@@ -389,8 +379,7 @@
         "reference": "ref.cost_key_table"
       },
       "answer_parse": "complexity_pair",
-      "time_box_s": 180,
-      "audited": false
+      "time_box_s": 180
     },
     {
       "id": "chk.recursion-stack-depth-cost",
@@ -419,8 +408,7 @@
         "reference": "ref.recursion_depth"
       },
       "answer_parse": "int",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.window-linear-cost",
@@ -452,8 +440,7 @@
         "key_ref": "ref.cost_key_table"
       },
       "answer_parse": "int_and_complexity",
-      "time_box_s": 300,
-      "audited": false
+      "time_box_s": 300
     },
     {
       "id": "chk.uf-compression-cost",
@@ -481,8 +468,7 @@
         "reference": "ref.uf_find_steps"
       },
       "answer_parse": "int_pair",
-      "time_box_s": 300,
-      "audited": false
+      "time_box_s": 300
     },
     {
       "id": "chk.fib-memo-vs-plain-cost",
@@ -505,8 +491,7 @@
         "reference": "ref.fib_call_counter"
       },
       "answer_parse": "int_pair",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.op-profile-to-ds-classify",
@@ -536,8 +521,7 @@
         "reference": "ref.op_profile_key"
       },
       "answer_parse": "node_alias",
-      "time_box_s": 180,
-      "audited": false
+      "time_box_s": 180
     },
     {
       "id": "chk.greedy-coin-counterexample",
@@ -557,8 +541,7 @@
         "reference": "ref.coin_greedy_vs_dp"
       },
       "answer_parse": "json_input",
-      "time_box_s": 300,
-      "audited": false
+      "time_box_s": 300
     },
     {
       "id": "chk.window-negatives-counterexample",
@@ -578,8 +561,7 @@
         "reference": "ref.window_count_vs_prefix"
       },
       "answer_parse": "json_input",
-      "time_box_s": 300,
-      "audited": false
+      "time_box_s": 300
     },
     {
       "id": "chk.two-pointer-unsorted-counterexample",
@@ -598,8 +580,7 @@
         "reference": "ref.two_pointer_vs_hash"
       },
       "answer_parse": "json_input",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     },
     {
       "id": "chk.binary-search-loop-counterexample",
@@ -619,8 +600,7 @@
         "reference": "ref.bs_step_capped"
       },
       "answer_parse": "json_input",
-      "time_box_s": 240,
-      "audited": false
+      "time_box_s": 240
     }
   ]
 }

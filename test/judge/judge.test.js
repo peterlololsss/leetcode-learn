@@ -62,6 +62,9 @@ test('judgeTurn parses the structured verdict, and never throws on failure', asy
   assert.equal(ok.ok, true);
   assert.equal(ok.severity, 'partial');
   assert.equal(ok.k, 3);
+  const blocks = Array.from({ length: 60 }, () => ({ kind: 'text', text: 'x'.repeat(5000) }));
+  const long = await judgeTurn({ mode: 'transfer', phase: 'ATTEMPTING' }, blocks, { claude: FAKE });
+  assert.equal(long.ok, true, 'a long turn is not limited by the command line');
   process.env.FAKE_JUDGE_FAIL = '1';
   const bad = await judgeTurn({ mode: 'transfer', phase: 'ATTEMPTING' }, [{ kind: 'text', text: 'x' }], { claude: FAKE });
   delete process.env.FAKE_JUDGE_FAIL;

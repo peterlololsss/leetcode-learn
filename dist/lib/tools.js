@@ -1,4 +1,4 @@
-// The nine tutor tools (server/tutor-tools.json). Guards are code; every refusal writes guard_denied
+// The tutor tools (server/tutor-tools.json). Guards are code; every refusal writes guard_denied
 // and returns {ok:false, code, reason, phase, allowed_next}. No tool lets the model write a node, an
 // edge, an approach mapping, a node state, provenance or a mastery value.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -9,11 +9,11 @@ import { PLUGIN_ROOT, episodeDir, langExt } from './paths.js';
 import { timeBox } from './params.js';
 import { allowedNext, recordLegal, isOpen } from './phase.js';
 import { buildPlan, checkCtx, keyDigest, learnerSummary, servableDueNodes, placementReturnSlugs } from './planner.js';
-import { rungContent, entryScaffold, workedExamplesFor, presentExample, contrastFor, targetNode, itemNodes, RUNG_SPECS } from './content.js';
-import { successProb, approachShownOnItem } from './evidence.js';
+import { rungContent, nextStepContent, entryScaffold, workedExamplesFor, presentExample, contrastFor, targetNode, itemNodes, RUNG_SPECS } from './content.js';
+import { successProb, closeReason, carriedHelp, spoilingLeaks } from './evidence.js';
 import { consumeAttestation } from './session.js';
 import { presentProblem, scrubVerdict } from './sanitize.js';
-import { matchLearnerText, parseConfidence, tokens as textTokens } from './verbatim.js';
+import { matchLearnerText, parseConfidence, wholeSentence, wordKey } from './verbatim.js';
 import { classifyIntents } from './intents.js';
 import { extractFeatures, SIGNATURE_VOCAB } from './attribution.js';
 import { instantiate, grade, checkNodes, buildAliasIndex } from './checks/index.js';
@@ -49,6 +49,7 @@ export function createTutor(ctx, deps) {
   const { db } = ctx;
   const P = ctx.params;
   const up = deps.upstream;
+  const sleep = deps.sleep || ((ms) => new Promise((done) => { setTimeout(done, ms); }));
   const extract = deps.extract || ((code, o) => extractFeatures(code, o));
   const problems = new Map();      // slug -> problem object, in memory only (never stored)
   const withheld = new Map();      // submission event id -> failing case, in memory only
@@ -99,7 +100,41 @@ export function createTutor(ctx, deps) {
     return { ...m, message: msg ? msg.text : null, matches };
   }
 
-  /** An unconsumed intent token written by the UserPromptSubmit hook from one of the last learner turns. */
+  const lastMessages = (c, n) => db.prepare(`SELECT event_id, json_extract(payload, '$.text') AS text FROM events
+                                             WHERE type = 'learner_message' AND session_id = ? ORDER BY event_id DESC LIMIT ?`).all(c.sessionId, n);
+
+  /**
+   * The learner's request for a hint, the solution or a stop. The tutor decides what a message means and quotes it;
+   * code checks that `asked` is one or more whole sentences of the current or previous learner message, and that this
+   * message is newer than the one that bought the last thing of the same kind. This proves the words, not the meaning.
+   * @param {'hint_given'|'reveal'|'episode_closed'} kind the event type the request buys
+   */
+  function request(c, asked, kind) {
+    const spentUpTo = db.prepare(`SELECT MAX(json_extract(payload, '$.ask_event_id')) AS e FROM events WHERE type = ?`).get(kind).e ?? 0;
+    let partial = null;
+    let spent = false;
+    for (const m of lastMessages(c, P.token_max_turns_back + 1)) {
+      const r = wholeSentence(asked, m.text);
+      if (r.ok && m.event_id > spentUpTo) return { asked, ask_event_id: m.event_id };
+      spent ||= r.ok;
+      partial ??= r.full;
+    }
+    guard(!spent, 'request_used', 'That message was already acted on. Wait for the learner to ask again, in any words.');
+    guard(!partial, 'partial_quote', `Quote the whole sentence: «${partial}». If it is a request, call again with it.`);
+    throw new GuardError('no_learner_request', "`asked` must be the learner's own whole sentence from their current or previous message. If they did not ask, do not call this.");
+  }
+
+  /**
+   * Was the one question before the solution ("What would you try first?") put to the learner? Asked for in code once
+   * per problem, when the only plan is the request itself; any learner message after that settles it.
+   */
+  function planQuestionSettled(ep, c) {
+    const g = db.prepare(`SELECT MAX(event_id) AS e FROM events WHERE type = 'guard_denied' AND episode_id = ? AND json_extract(payload, '$.guard') = 'ask_plan_first'`).get(ep.episode_id).e;
+    return g !== null && learnerMessagesSince(db, c.sessionId, g).length > 0;
+  }
+  const ASK_PLAN = 'If this sentence also says what they tried, record only that part as the plan. Otherwise ask the one question: what would they try first, even a slow way? One line is enough, and then the solution is shown if they still want it.';
+
+  /** An unconsumed intent token written by the UserPromptSubmit hook from one of the last learner turns ("reviews later"). */
   function token(c, type, consumerType) {
     const turns = db.prepare(`SELECT event_id FROM events WHERE type = 'learner_message' AND session_id = ? ORDER BY event_id DESC LIMIT ?`)
       .all(c.sessionId, P.token_max_turns_back + 1).map((r) => r.event_id);
@@ -121,13 +156,13 @@ export function createTutor(ctx, deps) {
     return { file: f, code, sha: sha256(code), norm: sha256(normalizeCode(code)) };
   }
 
-  // INV-18: at 2τ with no activity the episode is abandoned by the clock.
+  // INV-18: at 2τ with no activity the episode is closed by the clock: abandoned, unless it was solved or the solution was shown (closeReason).
   function clockTick(c) {
     const ep = openEp();
     if (!ep) return;
     const last = db.prepare('SELECT MAX(ts_ms) AS t FROM events WHERE episode_id = ?').get(ep.episode_id).t || ep.started_ms;
     if (now() - last >= P.abandon_idle_factor * ep.time_box_s * 1000) {
-      emit({ ...c, attested: false }, 'episode_closed', { reason: 'abandoned', by: 'clock' }, { episode_id: ep.episode_id, slug: ep.slug });
+      emit({ ...c, attested: false }, 'episode_closed', { reason: closeReason(db, ep.episode_id, 'abandoned'), by: 'clock' }, { episode_id: ep.episode_id, slug: ep.slug });
     }
   }
 
@@ -176,7 +211,7 @@ export function createTutor(ctx, deps) {
     emit(c, 'plan_issued', { items: plan.items.map(stripForLog), defer_token_event_id: deferTok, budget_min: args.budget_min ?? P.budget_min_default });
     const masked = open && (MASKED.has(open.mode) || open.format === 'check');
     return result(open, {
-      open_episode: open ? { episode_id: open.episode_id, phase: open.phase, minutes_left: Math.max(0, Math.round((open.started_ms + open.time_box_s * 1000 - now()) / 60000)) } : null,
+      open_episode: open ? { episode_id: open.episode_id, phase: open.phase, time_limit_over: now() > open.started_ms + open.time_box_s * 1000 } : null,
       items: plan.items.map((e) => ({ planned_item_id: e.planned_item_id, est_min: e.est_min, ...(e.reason.startsWith('fringe:') ? { choice: e.topic } : {}) })),
       deferred: plan.deferred,
       summary: masked ? 'The summary is shown after the open problem is closed.' : plan.summary,
@@ -241,6 +276,11 @@ export function createTutor(ctx, deps) {
 
   // ------------------------------------------------------------------ start_episode
 
+  /** The last time a problem opened or closed in this session, before the given event; 0 when none did. */
+  function lastProblemEvent(c, before = Number.MAX_SAFE_INTEGER) {
+    return db.prepare(`SELECT COALESCE(MAX(event_id), 0) AS e FROM events WHERE type IN ('episode_closed','episode_started') AND session_id = ? AND event_id < ?`).get(c.sessionId, before).e;
+  }
+
   async function start_episode(args, c) {
     guard(!openEp(), 'episode_open', 'Close or resume the open episode first.');
     let entry = db.prepare(`SELECT * FROM plan_items WHERE planned_item_id = ?`).get(args.item);
@@ -249,13 +289,14 @@ export function createTutor(ctx, deps) {
     } else {
       const item = itemRow(db, args.item);
       guard(item, 'unknown_item', 'Use a planned_item_id from session_plan(), or a problem slug the learner chose.');
-      const sinceEp = db.prepare(`SELECT COALESCE(MAX(event_id), 0) AS e FROM events WHERE type IN ('episode_closed','episode_started') AND session_id = ?`).get(c.sessionId).e;
-      const named = learnerMessagesSince(db, c.sessionId, sinceEp).some((m) => {
+      const named = learnerMessagesSince(db, c.sessionId, lastProblemEvent(c)).some((m) => {
         const t = String(m.text).toLowerCase();
         return t.includes(item.slug) || t.includes(item.title.toLowerCase());
       });
       guard(named, 'not_learner_choice', 'A problem slug is accepted only when the learner named that problem themselves.');
-      entry = { kind: 'acquisition', mode: 'acquisition', format: 'solve', goal: 'solve', slug: item.slug, reason: 'learner_choice', planned_item_id: null };
+      entry = { kind: 'acquisition', mode: 'acquisition', format: 'solve', goal: 'solve', slug: item.slug, planned_item_id: null,
+        // A problem the learner set aside can be reopened by name at any time, so a stop can be undone.
+        reason: db.prepare('SELECT outcome FROM episodes WHERE slug = ? ORDER BY started_ms DESC, phase_event_id DESC LIMIT 1').get(item.slug)?.outcome === 'parked' ? 'parked_resume' : 'learner_choice' };
     }
     const sessionEps = db.prepare('SELECT mode FROM episodes WHERE session_id = ?').all(c.sessionId);
     if (entry.mode === 'transfer') {
@@ -271,7 +312,7 @@ export function createTutor(ctx, deps) {
     const placementBack = entry.mode === 'acquisition' && placementReturnSlugs(db).has(item.slug);
     const unseenRequired = ['acquisition', 'transfer', 'diagnostic'].includes(entry.mode) && entry.goal !== 'optimize' && entry.reason !== 'parked_resume' && !placementBack;
     guard(!(unseenRequired && exposure), 'seen', 'The learner has met this problem before; it comes back as a re-test instead.');
-    if (entry.mode === 'transfer') guard((ctx.simulation || item.audited) && !item.title_leaks_pattern && !item.content_leaks_pattern, 'not_probe_eligible', 'Not eligible as a probe.');
+    if (entry.mode === 'transfer') guard((ctx.simulation || item.reviewed) && !item.title_leaks_pattern && !item.content_leaks_pattern, 'not_probe_eligible', 'Not eligible as a probe.');
     let prob;
     try { prob = await problem(item.slug); } catch (e) { throw new GuardError('upstream', 'LeetCode is unavailable right now: ' + (e.code || e.message)); }
     guard(!(prob?.isPaidOnly && !ctx.premium), 'premium', 'This problem needs LeetCode Premium.');
@@ -284,7 +325,9 @@ export function createTutor(ctx, deps) {
     const file = path.join(dir, 'solution.' + langExt(lang));
     writeFileSync(file, pres.snippet || '');
     const skill = item.primary_skill;
-    const e0 = entry.mode === 'acquisition' && entry.goal !== 'optimize' ? rpsiE0(skill) : 0;
+    // A resumed problem keeps the opening-help level it had; that help counts already and is not released again.
+    const carried = carriedHelp(db, item.slug);
+    const e0 = entry.mode === 'acquisition' && entry.goal !== 'optimize' ? (carried ? epById(carried.episode_id).e0 : rpsiE0(skill)) : 0;
     const timeBoxS = timeBox(P, entry.mode, item.lc_difficulty);
     const lastSessEp = db.prepare('SELECT primary_skill FROM episodes WHERE session_id = ? ORDER BY started_ms DESC LIMIT 1').get(c.sessionId);
     const sameSkillToday = db.prepare('SELECT 1 FROM episodes WHERE session_id = ? AND primary_skill = ?').get(c.sessionId, skill);
@@ -298,7 +341,7 @@ export function createTutor(ctx, deps) {
       planned_item_id: entry.planned_item_id, mode: entry.mode, format: 'solve', goal: entry.goal, slug: item.slug, sanitized: pres.sanitized ? 1 : 0,
       labels_shown: labelsShown, interleaved: !lastSessEp || (lastSessEp.primary_skill !== skill && !sameSkillToday) ? 1 : 0,
       unseen_at_start: exposure ? 0 : 1, item_gap_days: exposure ? (now() - exposure.last_seen_ms) / DAY_MS : null,
-      skill_gap_days: lastSkillEp ? (now() - lastSkillEp) / DAY_MS : null, primary_skill: skill, e0, time_box_s: timeBoxS,
+      skill_gap_days: lastSkillEp ? (now() - lastSkillEp) / DAY_MS : null, primary_skill: skill, e0, ...(carried ? { carried } : {}), time_box_s: timeBoxS,
       workspace_path: file, lang, transform_kc: entry.transform_kc ?? null, eligible_skills: eligibleSkills, simulation: ctx.simulation ? 1 : 0, ...inSessionTag(),
       pred: { p: successProb(g.mu + (s ? s.mu : 0), item.b_rating, item.b_sd), b: item.b_rating, b_sd: item.b_sd, model_version: 'shadow-glicko-1' },
       plan_reason: entry.reason, problem_hash: sha256(String(prob?.content || '')), starter_hash: sha256(pres.snippet || ''),
@@ -306,17 +349,29 @@ export function createTutor(ctx, deps) {
     };
     emit(c, 'episode_started', startedPayload, { episode_id: episodeId, slug: item.slug });
     await fingerprintReferences(episodeId, item.slug, lang);
+    const minutes = Math.round(timeBoxS / 60);
     return result({ episode_id: episodeId }, {
       mode: entry.mode, format: 'solve', goal: entry.goal,
       title: pres.title, statement: pres.statement_md, starter_code: pres.snippet, difficulty: pres.difficulty,
-      workspace_file: file, time_box_min: Math.round(timeBoxS / 60),
-      entry_scaffold: e0 > 0 ? `An entry scaffold (rung ${e0}) is released after the learner's plan is recorded.` : null,
+      workspace_file: file, time_box_min: minutes,
+      say_once: entry.mode === 'acquisition' ? `"The time limit is ${minutes} minutes. You can go on after that." / 「限时 ${minutes} 分钟，过了也可以接着做。」` : undefined,
+      entry_scaffold: e0 > 0 && !carried ? `${openingHelpName(item.slug, e0)} (rung ${e0}), is ready. It is given only when they ask for help: request_hint then returns it first.` : null,
+      resumed: carried ? 'The learner set this problem aside earlier, after getting help on it. That help still counts, hints continue from there, and opening help is not given again. Their old code is saved in the earlier folder; this file starts empty.' : undefined,
       note: entry.goal === 'optimize' ? 'The learner has an accepted slower approach on this problem. A faster approach exists; they derive it. Do not name or hint at it.' : undefined,
     });
   }
 
+  /** Which opening help is ready, in the words the learner may hear. */
+  function openingHelpName(slug, e0) {
+    const n = e0 >= 4 ? workedExamplesFor(db, slug, 2, ctx.learnerUuid).length : 0;
+    return n >= 2 ? 'Opening help, two solved examples of other problems' : n === 1 ? 'Opening help, one solved example of another problem' : 'Opening help, a step outline';
+  }
+
   /** Rule R-PSI (DESIGN §2.4), computed in code from the learner's state on the item's primary skill. */
   function rpsiE0(skill) {
+    // Opening help that was planned but never asked for leaves the level where it was: a problem that ended without a
+    // solve is followed by the same offer, on that problem and on the next one of the pattern.
+    const planned = (ep) => episodeEvents(db, ep.episode_id).find((e) => e.type === 'episode_started')?.payload.e0 ?? ep.e0;
     if (!skill) return 0;
     const st = db.prepare('SELECT * FROM skill_state WHERE skill_id = ?').get(skill);
     const diag = db.prepare(`SELECT * FROM episodes WHERE primary_skill = ? AND mode = 'diagnostic' AND closed_ms IS NOT NULL ORDER BY closed_ms DESC LIMIT 1`).get(skill);
@@ -324,8 +379,10 @@ export function createTutor(ctx, deps) {
     const lastAcq = db.prepare(`SELECT * FROM episodes WHERE primary_skill = ? AND mode = 'acquisition' AND closed_ms IS NOT NULL ORDER BY closed_ms DESC LIMIT 1`).get(skill);
     if ((!st || st.level === 'unseen' || (diag && !viable)) && !(st && st.n_indep_ac > 0) && !lastAcq) return viable ? 0 : 4;
     if (!lastAcq) return 0;
-    if (['revealed', 'abandoned', 'timeout'].includes(lastAcq.outcome)) return Math.min(4, Math.max(3, lastAcq.e0 + 1));
+    if (lastAcq.outcome === 'revealed') return Math.min(4, Math.max(3, lastAcq.e0 + 1));
+    if (['abandoned', 'timeout'].includes(lastAcq.outcome)) return Math.min(4, Math.max(3, planned(lastAcq) + 1));
     if (['solved', 'solved_unconsolidated'].includes(lastAcq.outcome) && lastAcq.max_hint_rung <= lastAcq.e0) return Math.max(0, lastAcq.e0 - 1);
+    if (['parked', 'seen_before'].includes(lastAcq.outcome)) return planned(lastAcq);
     return lastAcq.e0;
   }
 
@@ -378,7 +435,13 @@ export function createTutor(ctx, deps) {
     const ep = requireEpisode(args);
     const hasSE = hasSelfExplanation(ep.episode_id);
     guard(recordLegal(ep, args.kind, { hasSelfExplanation: hasSE }), 'phase', `record(kind=${args.kind}) is not legal in ${ep.phase}.`);
-    const v = verbatim(c, args.text, ep.phase_event_id);
+    // In practice the message that asked for the failed submission may already say what is wrong, and the plan may be in the
+    // message that opened the problem, or in any other since the last problem opened or closed before it.
+    const openedBy = ['plan', 'failure_prediction'].includes(args.kind) && ep.mode === 'acquisition'
+      ? db.prepare(`SELECT MAX(event_id) AS e FROM events WHERE type = 'learner_message' AND session_id = ? AND event_id < ?`).get(c.sessionId, ep.phase_event_id).e : null;
+    const lastProblem = args.kind === 'plan' && ep.mode === 'acquisition' ? lastProblemEvent(c, ep.phase_event_id) : Infinity;
+    const since = Math.min(openedBy ? openedBy - 1 : ep.phase_event_id, lastProblem);
+    const v = verbatim(c, args.text, since);
     const learnerOnly = ['plan', 'failure_prediction', 'check_answer', 'link', 'check_dispute', 'recall_answer'];
     if (!v.verbatim && learnerOnly.includes(args.kind)) {
       throw new GuardError('not_verbatim', "This must be the learner's own words, typed by them since this step began. Ask them to type it.");
@@ -387,15 +450,30 @@ export function createTutor(ctx, deps) {
     const o = { episode_id: ep.episode_id, slug: ep.slug, actor: 'learner', capture: 'relayed' };
 
     if (args.kind === 'plan') {
-      // The confidence must be parsed from the same learner message that holds the plan.
-      const withConf = v.matches.find((m) => {
-        const p = parseConfidence(m.text);
-        return p !== null && typeof args.confidence === 'number' && Math.abs(p - args.confidence) < 0.005;
-      });
-      guard(withConf, 'confidence', 'Ask the learner for a confidence (e.g. "70%") in the same message as their plan; the number must be the one they typed.');
-      const parsed = parseConfidence(withConf.text);
-      emit(c, 'commitment', { ...base, matched_message_ref: withConf.event_id, confidence: parsed }, o);
-      if (ep.e0 > 0) return result(ep, { entry_scaffold: await releaseScaffold(ep, c) });
+      // They asked for the solution in the same breath: check the request, and hold the one question before it once.
+      const ask = args.asked === undefined ? null : request(c, args.asked, 'reveal');
+      guard(!ask || wordKey(args.text) !== wordKey(ask.asked) || planQuestionSettled(ep, c), 'ask_plan_first', ASK_PLAN);
+      // The confidence is optional and is the learner's: typed in one of their messages since this step began (the one
+      // with the plan first), or their latest pick on the confidence buttons (learner_choice, recorded by the PostToolUse
+      // hook; "not sure" is null). A number they did not give is refused; none given or readable is stored as none.
+      const same = (x, y) => (x === null || y === null ? x === y : Math.abs(x - y) < 0.005);
+      const want = args.confidence ?? null;
+      const said = [...v.matches, ...learnerMessagesSince(db, c.sessionId, since).reverse()];
+      const withConf = want !== null ? said.find((m) => { const p = parseConfidence(m.text); return p !== null && same(p, want); }) : null;
+      const choice = withConf ? null : db.prepare(`SELECT event_id, json_extract(payload, '$.value') AS value FROM events WHERE type = 'learner_choice'
+          AND session_id = ? AND event_id > ? AND json_extract(payload, '$.kind') = 'confidence' ORDER BY event_id DESC LIMIT 1`).get(c.sessionId, ep.phase_event_id);
+      const fromChoice = choice && (want === null || same(choice.value ?? null, want)) ? choice : null;
+      guard(want === null || withConf || fromChoice, 'confidence', 'The learner did not give that number. Pass the one they typed (e.g. "70%") or picked, or leave confidence out; do not ask for it a second time.');
+      const parsed = withConf ? parseConfidence(withConf.text) : (fromChoice?.value ?? null);
+      const resumed = Boolean(episodeEvents(db, ep.episode_id).find((e) => e.type === 'episode_started').payload.carried);
+      const offered = ep.e0 > 0 && !resumed;
+      emit(c, 'commitment', { ...base, matched_message_ref: withConf && v.matches.includes(withConf) ? withConf.event_id : v.message_event_id, confidence: parsed,
+        ...(ask ? { asked: ask.asked } : {}), ...(offered ? { opening_help: 'withheld' } : {}),
+        ...(fromChoice ? { confidence_ref: fromChoice.event_id, confidence_source: 'buttons' } : {}) }, o);
+      if (offered) return result(ep, { opening_help: 'Not given yet and not counted. It is the first thing request_hint returns when they ask for help.' });
+      if (resumed && hintHistory(ep).some((h) => h.source === 'entry_scaffold')) {
+        return result(ep, { earlier_help: { ...openingHelp(ep).content, instructions: 'The learner got this opening help before they set the problem aside. Do not present it again; show it only if they ask to see it again.' } });
+      }
       return result(ep);
     }
     if (args.kind === 'failure_prediction') {
@@ -434,12 +512,19 @@ export function createTutor(ctx, deps) {
 
   // Worked examples are curated on the technique node and covered by the catalog audit (KNOWLEDGE §3.5).
   // None is fetched at run time: a community solution is unvetted, and the upstream may be down.
-  async function releaseScaffold(ep, c) {
+  function openingHelp(ep) {
     const examples = ep.e0 >= 4 ? workedExamplesFor(db, ep.slug, 2, ctx.learnerUuid) : [];
-    const sc = entryScaffold(db, ep.slug, ep.e0, examples.length);
-    emit(c, 'hint_given', { rung: sc.rung, source: 'entry_scaffold', worked_example_slugs: examples.map((e) => e.slug), worked_example_ids: examples.map((e) => e.id) },
+    return { examples, content: { ...entryScaffold(db, ep.slug, ep.e0, examples.length), worked_examples: examples.map(presentExample) } };
+  }
+
+  function releaseScaffold(ep, c, ask) {
+    const { examples, content: sc } = openingHelp(ep);
+    emit(c, 'hint_given', { rung: sc.rung, source: 'entry_scaffold', ...ask, worked_example_slugs: examples.map((e) => e.slug), worked_example_ids: examples.map((e) => e.id) },
       { episode_id: ep.episode_id, slug: ep.slug });
-    return { ...sc, worked_examples: examples.map(presentExample) };
+    return { ...sc,
+      say_once: sc.rung >= 4
+        ? 'Start with one plain sentence: these solved examples are the biggest hint, so this problem will count as solved with help.'
+        : 'Start with one plain sentence: this outline is a hint, so this problem will count as solved with help.' };
   }
 
   async function releaseFailingCase(ep) {
@@ -526,63 +611,62 @@ export function createTutor(ctx, deps) {
 
   // ------------------------------------------------------------------ request_hint
 
+  /** Hints of this attempt and of the set-aside attempts it continues, oldest first. */
+  function hintHistory(ep) {
+    const out = [];
+    const seen = new Set();
+    for (let id = ep.episode_id; id && !seen.has(id);) {
+      seen.add(id);
+      const evs = episodeEvents(db, id);
+      out.unshift(...evs.filter((e) => e.type === 'hint_given').map((e) => e.payload));
+      id = evs.find((e) => e.type === 'episode_started')?.payload.carried?.episode_id;
+    }
+    return out;
+  }
+
   async function request_hint(args, c) {
     const ep = requireEpisode(args);
     guard(ep.format === 'solve', 'format', 'Hints exist only for solve episodes.');
     guard(ep.mode !== 'diagnostic', 'diagnostic', 'Diagnostics give no hints beyond L0.');
-    guard(['ATTEMPTING', 'FAILURE_ANALYSIS'].includes(ep.phase), 'phase', 'A plan with confidence comes first, and hints end at Accepted.');
-    const tok = token(c, 'hint_requested', ['hint_given']);
-    guard(tok, 'no_learner_request', 'Hints are released only after the learner asked for one in their own message.');
-    const v = verbatim(c, args.tried, ep.phase_event_id);
-    guard(v.verbatim, 'not_verbatim', "`tried` must be the learner's own account of what they tried.");
-    const hints = episodeEvents(db, ep.episode_id).filter((e) => e.type === 'hint_given');
-    const last = hints[hints.length - 1];
-    const k = Math.max(ep.e0, ep.max_hint_rung, 0);
-    const rung = k + 1;
-    guard(rung <= 4, 'max_rung', 'No hint rung is left; the solution is available only through reveal.');
-    if (last && last.payload.tried) {
-      const a = new Set(textTokens(last.payload.tried));
-      const b = textTokens(args.tried);
-      const overlap = b.length ? b.filter((x) => a.has(x)).length / b.length : 1;
-      guard(overlap < 0.9, 'repeat_tried', 'Ask what the learner tried since the last hint.');
-    }
-    const sinceMs = last ? last.ts_ms : (db.prepare(`SELECT ts_ms FROM events WHERE episode_id = ? AND type = 'commitment' ORDER BY event_id LIMIT 1`).get(ep.episode_id)?.ts_ms ?? ep.started_ms);
-    const waited = (now() - sinceMs) / 1000 >= P.hint_min_delay_s[rung];
-    const failKind = P.hint_unlock_by_failure[rung];
-    const lastNorm = last ? last.payload.norm_at_grant : null;
-    const failedSince = (type) => db.prepare(`SELECT payload FROM events WHERE episode_id = ? AND type = ? AND ts_ms > ?`).all(ep.episode_id, type, sinceMs)
-      .map((r) => pj(r.payload, {})).some((p) => p.verdict && p.verdict !== 'AC' && p.norm_hash && p.norm_hash !== lastNorm);
-    let unlocked = waited || (failKind && failedSince(failKind === 'run' ? 'run_result' : 'submission'));
-    if (rung === 4 && P.hint_l4_needs_failed_submit) unlocked = waited && failedSince('submission');
-    guard(unlocked, 'not_yet', `The next hint unlocks after more time on the problem${failKind ? ` or a new failed ${failKind} on changed code` : ''}.`);
+    guard(['ATTEMPTING', 'FAILURE_ANALYSIS'].includes(ep.phase), 'phase', 'A plan comes first, and hints end at Accepted.');
+    const ask = request(c, args.asked, 'hint_given');
+    const given = hintHistory(ep);
+    const opened = given.some((h) => h.source === 'entry_scaffold');
+    // The opening help is the first help on a problem whose pattern is new to them, and it comes only here.
+    const started = episodeEvents(db, ep.episode_id).find((e) => e.type === 'episode_started').payload;
+    if (started.e0 > 0 && !started.carried && !given.length) return result(ep, { entry_scaffold: releaseScaffold({ ...ep, e0: started.e0 }, c, ask) });
     const prob = await problem(ep.slug).catch(() => null);
-    let content;
-    let sibling = null;
-    let exampleId = null;
+    // Without opening help: what to look at, then a technique and its invariant, then next_step every time. A next step
+    // costs the most (rung 4), like the outline and the examples.
+    const rung = opened || ep.max_hint_rung >= 2 ? 4 : Math.max(ep.max_hint_rung, 0) + 1;
+    let content = null;
     let dropped = null;
-    if (rung === 4) {
-      const ex = workedExamplesFor(db, ep.slug, 1, ctx.learnerUuid)[0] || null;
-      sibling = ex?.slug || null;
-      exampleId = ex?.id || null;
-      content = { rung, source: ex ? 'curated' : 'rung_spec', worked_example: ex ? presentExample(ex) : null,
-        subgoals: targetNode(db, ep.slug)?.content?.subgoals || [], must_not: RUNG_SPECS[4].must_not,
-        instructions: ex ? 'Present the worked example with its subgoal labels, then ask the learner to map each step onto their problem.'
-          : 'No curated worked example exists for this technique. Do not improvise one: offer the subgoal skeleton again and ask which subgoal is blocking.' };
-    } else {
-      ({ official_hint_dropped: dropped = null, ...content } = rungContent(db, ep.slug, rung, prob));
+    if (rung <= 2) {
+      content = rungContent(db, ep.slug, rung, prob);
+      if (content) ({ official_hint_dropped: dropped = null, ...content } = content);
+    } else if (opened && given.every((h) => h.source === 'entry_scaffold')) {
+      // The first hint after the opening help: this problem's reviewed hint, or LeetCode's if it passes the rung-1 check.
+      const first = rungContent(db, ep.slug, 1, prob);
+      dropped = first?.official_hint_dropped ?? null;
+      if (first && first.source !== 'rung_spec') content = { ...first, instructions: 'Give only this catalog content, in your own plain words; do not add steps, examples or code of your own.' };
     }
-    const ws = readWorkspace(ep);
-    emit(c, 'hint_given', { rung, source: content.source, token_event_id: tok, sibling_slug: sibling, tried: args.tried, norm_at_grant: ws.norm,
-      worked_example_slugs: sibling ? [sibling] : [], ...(exampleId ? { worked_example_ids: [exampleId] } : {}), ...(dropped ? { official_hint_dropped: dropped } : {}) },
-      { episode_id: ep.episode_id, slug: ep.slug });
-    return result(ep, { hint: content, rung_spec: RUNG_SPECS[rung] });
+    if (rung > 2) content ??= nextStepContent(db, ep.slug, prob, new Set(given.map((h) => h.official_hint).filter(Number.isInteger)));
+    if (!content) {
+      return result(ep, { hint: null, recorded: false, note: 'There is no material for a further hint on this problem, and nothing was recorded. Say so in one sentence, and offer to show the solution or to let them try their own idea first.' });
+    }
+    emit(c, 'hint_given', { rung, source: content.source, ...ask, ...(Number.isInteger(content.official_hint) ? { official_hint: content.official_hint } : {}),
+      ...(dropped ? { official_hint_dropped: dropped } : {}) }, { episode_id: ep.episode_id, slug: ep.slug });
+    return result(ep, { hint: content, rung_spec: RUNG_SPECS[content.kind || content.rung] });
   }
 
   // ------------------------------------------------------------------ run / submit
 
-  function rateLimit(ep, { submit = false } = {}) {
+  /** Two judge calls close together: wait out the gap (at most the interval) instead of refusing the learner. */
+  async function rateLimit({ submit = false } = {}) {
     const last = db.prepare(`SELECT MAX(ts_ms) AS t FROM events WHERE type IN ('run_result','submission')`).get().t;
-    guard(!last || now() - last >= P.judge_min_interval_s * 1000, 'rate_limit', 'Wait a few seconds between judge calls.');
+    const gap = P.judge_min_interval_s * 1000;
+    const wait = last ? Math.min(gap, gap - (now() - last)) : 0;
+    if (wait > 0) await sleep(wait);
     if (submit) {
       const n = db.prepare(`SELECT COUNT(*) AS n FROM events WHERE type = 'submission' AND ts_ms > ?`).get(now() - 3_600_000).n;
       guard(n < P.submits_per_hour, 'rate_limit', 'The hourly submission limit is reached.');
@@ -592,8 +676,8 @@ export function createTutor(ctx, deps) {
   async function run(args, c) {
     const ep = requireEpisode(args);
     guard(ep.format === 'solve', 'format', 'Nothing to run in this episode.');
-    guard(['ATTEMPTING', 'FAILURE_ANALYSIS', 'CONSOLIDATING'].includes(ep.phase), 'phase', 'Record the plan and confidence first.');
-    rateLimit(ep);
+    guard(['ATTEMPTING', 'FAILURE_ANALYSIS', 'CONSOLIDATING', 'REVEALED'].includes(ep.phase), 'phase', 'Record the plan first.');
+    await rateLimit();
     const ws = readWorkspace(ep);
     guard(ws.code.trim().length > 0, 'empty', 'The solution file is empty.');
     let v;
@@ -606,11 +690,11 @@ export function createTutor(ctx, deps) {
   async function submit(args, c) {
     const ep = requireEpisode(args);
     guard(ep.format === 'solve', 'format', 'Nothing to submit in this episode.');
-    guard(ep.phase !== 'PRESENTED', 'no_commitment', 'Record the plan and confidence first.');
+    guard(ep.phase !== 'PRESENTED', 'no_commitment', 'Record the plan first.');
     guard(ep.phase !== 'FAILURE_ANALYSIS', 'predict_first', "Record the learner's predicted cause of the last failure first.");
     guard(ep.phase !== 'CONSOLIDATING', 'after_ac', 'This episode is already Accepted; a further submit needs a new episode.');
     guard(ep.phase === 'ATTEMPTING', 'phase', 'Submitting is not possible in this phase.');
-    rateLimit(ep, { submit: true });
+    await rateLimit({ submit: true });
     await reconcilePending(ep, c);
     const ws = readWorkspace(ep);
     guard(ws.code.trim().length > 0, 'empty', 'The solution file is empty.');
@@ -671,26 +755,23 @@ export function createTutor(ctx, deps) {
 
   async function reveal(args, c) {
     const ep = requireEpisode(args);
-    guard(ep.format === 'solve' && ['ATTEMPTING', 'FAILURE_ANALYSIS'].includes(ep.phase), 'phase', 'A reveal is possible only during an attempt.');
-    const tok = token(c, 'reveal_requested', ['reveal']);
-    guard(tok, 'no_learner_request', 'The solution is shown only after the learner asked for it in their own words.');
-    const started = episodeEvents(db, ep.episode_id).find((e) => e.type === 'episode_started').payload;
-    const failedReal = db.prepare(`SELECT payload FROM events WHERE episode_id = ? AND type = 'submission'`).all(ep.episode_id)
-      .map((r) => pj(r.payload, {})).some((p) => p.verdict && !['AC', 'CE', 'PENDING'].includes(p.verdict) && p.ws_sha256 !== started.starter_hash);
-    const elapsed = now() - ep.started_ms >= ep.time_box_s * 1000;
-    guard(failedReal || elapsed, 'not_unlocked', 'The solution unlocks after one failed submission of a compiling, changed file, or when the time box ends.');
+    guard(ep.mode !== 'diagnostic', 'diagnostic', 'A placement check never shows a solution. The learner can stop, or say they do not know.');
+    guard(ep.format === 'solve' && ['ATTEMPTING', 'FAILURE_ANALYSIS'].includes(ep.phase), 'phase', 'A plan comes first (even "no idea"); then the solution is shown when the learner asks.');
+    const ask = request(c, args.asked, 'reveal');
+    const plan = episodeEvents(db, ep.episode_id).find((e) => e.type === 'commitment')?.payload.text;
+    guard(wordKey(plan) !== wordKey(ask.asked) || planQuestionSettled(ep, c), 'ask_plan_first', ASK_PLAN);
     let list;
     let art = null;
     try {
       list = await up.listSolutions(ep.slug, ep.lang, 3);
       art = list && list[0] ? await up.getSolution(list[0].topicId) : null;
     } catch (e) { throw new GuardError('upstream', 'LeetCode could not serve a solution: ' + (e.code || e.message)); }
-    emit(c, 'reveal', { topic_id: art?.topicId ?? list?.[0]?.topicId ?? null, token_event_id: tok, learner_confirmed: true }, { episode_id: ep.episode_id, slug: ep.slug });
+    emit(c, 'reveal', { topic_id: art?.topicId ?? list?.[0]?.topicId ?? null, ...ask, learner_confirmed: true }, { episode_id: ep.episode_id, slug: ep.slug });
     const node = targetNode(db, ep.slug);
     return result(ep, {
       solution: art ? { title: art.title, content: art.content } : null,
       subgoals: node?.content?.subgoals || [],
-      next: 'Ask the learner to restate the key idea in their own words, then close with reason "revealed". A fresh re-solve is scheduled.',
+      next: 'Explain it starting from what the learner already had, and ask for the missing key idea in one sentence. Then offer once, unless they are tired or out of time: close it and write it themselves now (run works, submit does not). Close with reason "revealed" once they have written again; it comes back in a day either way.',
     });
   }
 
@@ -700,13 +781,17 @@ export function createTutor(ctx, deps) {
     const ep = requireEpisode(args);
     const evs = episodeEvents(db, ep.episode_id);
     const r = args.reason;
-    let tok = null;
+    let ask = null;
     if (r === 'ac') {
       if (ep.format === 'recall') guard(evs.some((e) => e.type === 'recall_answer'), 'no_answer', 'Record the recall answer first.');
       else guard(ep.format === 'solve' && evs.some((e) => e.type === 'submission' && ac(e.payload.verdict)), 'no_ac', 'reason=ac needs an Accepted submission in this episode.');
     } else if (r === 'answered') guard(ep.format === 'check' && evs.some((e) => e.type === 'check_answer' && e.payload.graded), 'no_answer', 'reason=answered needs a graded check answer.');
-    else if (r === 'revealed') guard(evs.some((e) => e.type === 'reveal'), 'no_reveal', 'Nothing was revealed.');
-    else if (r === 'parked') { tok = token(c, 'abandon_requested', ['episode_closed']); guard(tok, 'no_learner_request', 'Parking needs the learner to say so in their own words.'); }
+    else if (r === 'revealed') {
+      const shown = evs.findLast((e) => e.type === 'reveal');
+      guard(shown, 'no_reveal', 'Nothing was revealed.');
+      guard(learnerMessagesSince(db, c.sessionId, shown.event_id).length, 'not_yet', 'The learner has not said anything since the solution was shown. Explain it, ask your question, and close after their next message.');
+    }
+    else if (r === 'parked') ask = request(c, args.asked, 'episode_closed');
     else if (r === 'seen_before') {
       const msgs = learnerMessagesSince(db, c.sessionId, evs[0]?.event_id ?? 0);
       guard(msgs.some((m) => classifyIntents(m.text).seen_before), 'no_learner_request', 'The learner must say themselves that they have seen this problem.');
@@ -715,7 +800,7 @@ export function createTutor(ctx, deps) {
     else throw new GuardError('reason', 'Unknown reason.');
     if (ep.format === 'solve') await auditEpisodeSpan(db, ctx, { episode: ep, sessionId: c.sessionId, source: SRC.tutor });
     const before = levelsOf(db);
-    emit(c, 'episode_closed', { reason: r, by: 'tool', token_event_id: tok }, { episode_id: ep.episode_id, slug: ep.slug });
+    emit(c, 'episode_closed', { reason: closeReason(db, ep.episode_id, r), by: 'tool', ...(ask || {}) }, { episode_id: ep.episode_id, slug: ep.slug });
     const after = epById(ep.episode_id);
     const deltas = diffLevels(before, levelsOf(db));
     resolveIntegrityProbe(after, c);
@@ -728,6 +813,7 @@ export function createTutor(ctx, deps) {
     }
     return {
       ok: true, episode_id: after.episode_id, phase: after.phase, allowed_next: allowedNext(null),
+      learner_summary: learnerSummaryLine(after, card, followUp, unconfirmedLeak(after), after.outcome === 'parked' && after.slug !== null && readWorkspace(after).sha !== evs[0]?.payload.starter_hash),
       outcome: after.outcome, provenance: after.provenance + (after.hint_level ? `:${after.hint_level}` : '') + (after.assisted_reason ? `(${after.assisted_reason})` : ''),
       predicted_vs_actual: after.confidence_p !== null && after.format === 'solve' ? `stated ${Math.round(after.confidence_p * 100)}% · independent timed solve: ${after.timed_indep_ac ? 'yes' : 'no'}` : null,
       next_retest_days: card ? Math.round(card.interval_days * 10) / 10 : null,
@@ -735,6 +821,37 @@ export function createTutor(ctx, deps) {
       check: after.format === 'check' ? { correct: Boolean(after.check_correct), note: 'Checks give badges, never levels.' } : undefined,
       follow_up: followUp,
     };
+  }
+
+  /** Does the attempt not count only because of alarms no judge has read? Then nobody knows that anything was given away. */
+  function unconfirmedLeak(ep) {
+    const evs = episodeEvents(db, ep.episode_id);
+    const leaks = spoilingLeaks(ep, evs);
+    return leaks.length > 0 && leaks.every((l) => l.payload.needs_judge) && !(ep.mode === 'transfer' && ep.labels_shown === 1)
+      && evs.find((e) => e.type === 'episode_started')?.payload.carried?.provenance !== 'contaminated';
+  }
+
+  /**
+   * What the learner is told when an episode closes, as plain sentences (the tutor relays this in the learner's language,
+   * never the internal outcome, provenance or predicted_vs_actual fields).
+   */
+  function learnerSummaryLine(ep, card, followUp, unconfirmed = false, codeSaved = false) {
+    const out = [];
+    if (ep.format === 'check') out.push(ep.check_correct ? 'Your answer was right.' : 'Your answer was not right this time.');
+    else if (['solved', 'solved_unconsolidated'].includes(ep.outcome)) {
+      if (ep.provenance === 'independent') out.push(ep.timed_indep_ac ? 'You solved it on your own, within the time limit.' : 'You solved it on your own, but after the time limit.');
+      else if (ep.provenance === 'hinted') out.push('You solved it with hints, so it does not count as solved on your own yet.');
+      else if (ep.provenance === 'contaminated') out.push(`It passed, but solution content ${unconfirmed ? 'may have reached' : 'reached'} this session, so it does not count as a solve of yours.`);
+      else out.push('It passed with help, so it does not count as solved on your own yet.');
+    } else if (ep.outcome === 'revealed') out.push('You saw the solution, so this one does not count as solved on your own.');
+    else if (['parked', 'seen_before'].includes(ep.outcome)) out.push('The problem is set aside for another day.' + (codeSaved ? ' Your code is saved; next time starts from an empty file.' : ''));
+    else if (ep.outcome === 'timeout') out.push('The time limit ended before a passing submission.');
+    if (ep.confidence_p !== null && ep.format === 'solve') {
+      out.push(`Before starting you put your chance of passing on your own in time at about ${Math.round(ep.confidence_p * 100)}%; it ${ep.timed_indep_ac ? 'happened' : 'did not happen this time'}.`);
+    }
+    if (card) out.push(`It comes back in about ${Math.max(1, Math.round(card.interval_days))} day${Math.round(card.interval_days) === 1 ? '' : 's'}, to redo from a blank file.`);
+    if (followUp) out.push('A faster way to solve it exists; it comes back as its own exercise.');
+    return out.join(' ');
   }
 
   function resolveIntegrityProbe(ep, c) {

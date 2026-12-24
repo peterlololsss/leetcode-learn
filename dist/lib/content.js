@@ -9,7 +9,8 @@ export const RUNG_SPECS = Object.freeze({
   1: { content: 'which aspect of the problem to examine', must_not: ['the technique name', 'the invariant', 'steps', 'code', 'the optimal complexity'] },
   2: { content: 'the technique and its invariant', must_not: ['steps', 'pseudocode', 'code', 'bounds', 'the state definition'] },
   3: { content: 'the subgoal skeleton (labels only)', must_not: ['code', 'filled-in conditions'] },
-  4: { content: 'a worked example of a different, isomorphic problem; ask the learner to map each step', must_not: ["the target's signature, variables or input/output"] },
+  4: { content: 'worked examples of different, isomorphic problems; ask the learner to map each step', must_not: ["the target's signature, variables or input/output"] },
+  next_step: { content: 'one idea about the step the learner is stuck on, in one or two sentences tied to their example, ending with one thing to try', must_not: ['code', 'a list of steps', 'a second idea', 'an idea this material does not hold'] },
 });
 
 /** The item's primary approach: passing, crediting the item's primary skill, preferring a transform's faster end. */
@@ -71,53 +72,78 @@ export function officialHintCheck(db, slug, text, raw = text) {
   if (RUNG1_NAMES.test(text)) return { ok: false, reason: 'names_structure_or_technique' };
   if (RUNG1_STEPS.test(text)) return { ok: false, reason: 'states_a_step' };
   const ctx = { phase: 'ATTEMPTING', mode: 'acquisition', format: 'solve', pre_ac: true, granted_rung: 0, leak_terms: leakTermsForItem(db, slug),
-    target_signature: [], reference_fps: [], learner_code: '', check_key: null, prior_score: 0, learner_text: [] };
+    target_signature: [], reference_fps: [], learner_code: '', check_key: null, learner_text: [] };
   const f = auditBlocks([{ kind: 'text', text, ref: 'official-hint' }], ctx).findings[0];
   return f ? { ok: false, reason: (f.features?.rules || [f.kind])[0] || f.kind } : { ok: true, reason: null };
 }
 
-/** The applied core's rung-1 hint for the item: the rung1_hints setting, written by learnctl core apply. */
+/** The chosen core's rung-1 hint for the item: the rung1_hints setting, written by learnctl core use. */
 export function coreRung1Hint(db, slug) {
   const v = pj(db.prepare("SELECT value FROM settings WHERE key = 'rung1_hints'").get()?.value, null);
   return v && typeof v === 'object' && typeof v[slug] === 'string' && v[slug].trim() ? v[slug].trim() : null;
 }
 
-const RUNG1_DEFAULT = 'Look at what your current approach recomputes from scratch on every step.';
+// Hints 1 and 2 may carry the list next_step has: which technique matters depends on what they asked.
+const PICK_ONE = 'Pick the approach the learner is on, and in it the ONE technique that answers their question. ';
+const RUNG_INSTRUCTIONS = {
+  1: PICK_ONE + 'This list is for you: never say a technique\'s name or its invariant. In one or two sentences, point at what in the problem or in their own example to look at for that question.',
+  2: PICK_ONE + 'Give that technique and its invariant in plain words. Leave the others out: no steps, no code, no second technique.',
+};
 
 /**
- * Content for hint rungs 1–3 (rung 4 is a curated worked example, workedExamplesFor). Rung 1, in order: the applied
- * core's hint (audited with the core), LeetCode's first hint if it passes officialHintCheck, then a fixed prompt.
- * A technique cue is not a fallback: cues describe the technique's typical problems, not this one.
+ * Content for hint rungs 1 and 2; every later hint is nextStepContent. Rung 1, in order: the applied
+ * core's hint (reviewed with the core), LeetCode's first hint if it passes officialHintCheck, then the same list as
+ * rung 2, of which the tutor may only use what to look at. Rung 2: every core technique of the passing approaches.
+ * @returns {object|null} null when no approach is recorded: there is nothing to give, so nothing is stored as a hint
  */
 export function rungContent(db, slug, rung, problem) {
-  const node = targetNode(db, slug);
-  const c = node ? node.content : {};
   const spec = RUNG_SPECS[rung];
+  let dropped = null;
   if (rung === 1) {
     const curated = coreRung1Hint(db, slug);
     if (curated) return { rung, source: 'core', text: curated, must_not: spec.must_not };
     const raw = Array.isArray(problem?.hints) && problem.hints.length ? String(problem.hints[0]) : null;
     const official = raw ? stripHtml(raw) : null;
-    let dropped = null;
     if (official) {
       const chk = officialHintCheck(db, slug, official, raw);
-      if (chk.ok) return { rung, source: 'official', text: official, must_not: spec.must_not };
+      if (chk.ok) return { rung, source: 'official', official_hint: 0, text: official, must_not: spec.must_not };
       dropped = chk.reason;
     }
-    return { rung, source: 'rung_spec', ...(dropped ? { official_hint_dropped: dropped } : {}), text: RUNG1_DEFAULT, must_not: spec.must_not };
   }
-  if (rung === 2) {
-    return { rung, source: 'rung_spec', text: node ? `${node.name}. Invariant: ${c.invariant || c.summary || ''}`.trim() : 'No catalog technique is recorded for this item.', must_not: spec.must_not };
-  }
-  if (rung === 3) {
-    const subgoals = c.subgoals || [];
-    return { rung, source: 'rung_spec', subgoals, text: subgoals.map((s, i) => `${i + 1}. ${s}`).join('\n'), must_not: spec.must_not };
-  }
-  return { rung, source: 'rung_spec', text: '', must_not: spec.must_not };
+  const approaches = passingApproaches(db, slug);
+  if (!approaches.length) return null;
+  return { rung, source: 'rung_spec', ...(dropped ? { official_hint_dropped: dropped } : {}), approaches, instructions: RUNG_INSTRUCTIONS[rung], must_not: spec.must_not };
+}
+
+/** Every approach known to pass: its label and all its core techniques with their invariants. */
+function passingApproaches(db, slug) {
+  return approachesFor(db, slug, { simulation: true }).filter((a) => a.passes === 'true').map((a) => {
+    const nodes = a.core_all.map((id) => kcRow(db, id)).filter(Boolean);
+    const techs = nodes.filter((n) => n.kind === 'technique');
+    return { label: a.label, techniques: (techs.length ? techs : nodes).map((n) => ({ name: n.name, invariant: n.content.invariant || n.content.summary || null })) };
+  });
+}
+
+const NEXT_STEP_INSTRUCTIONS = 'Pick the approach the learner is on. Give ONE idea about the step they are stuck on, in one or two sentences tied to their own example, and end with one thing to try. '
+  + 'No code, no list of steps, and nothing this conversation already gave. Take the idea from this material only: if it does not cover their step, say so in one sentence and offer to show the solution.';
+
+/**
+ * Hint material once the opening help or rungs 1 and 2 are given: the passing approaches, and LeetCode's hints not served yet (tags stripped, picture hints left out).
+ * The tutor turns it into one idea about the learner's step. Never the subgoal list, which would repeat the outline.
+ * @param {Set<number>} usedOfficial indexes of the official hints already served on their own
+ * @returns {object|null} null when the catalog and LeetCode hold nothing for this problem
+ */
+export function nextStepContent(db, slug, problem, usedOfficial = new Set()) {
+  const approaches = passingApproaches(db, slug);
+  const official = (Array.isArray(problem?.hints) ? problem.hints : [])
+    .map((raw, index) => ({ index, raw: String(raw), text: stripHtml(raw) }))
+    .filter((h) => h.text && !/<img\b/i.test(h.raw) && !usedOfficial.has(h.index)).map(({ index, text }) => ({ index, text }));
+  if (!approaches.length && !official.length) return null;
+  return { kind: 'next_step', source: 'next_step', approaches, official_hints: official, instructions: NEXT_STEP_INSTRUCTIONS, must_not: RUNG_SPECS.next_step.must_not };
 }
 
 /**
- * Curated worked examples for the item's target technique (R-PSI and rung 4, DESIGN §2.4; KNOWLEDGE §3.5): other
+ * Curated worked examples for the item's target technique (opening help at rung 4, DESIGN §2.4; KNOWLEDGE §3.5): other
  * problems solved with the same technique, with the technique's subgoal labels marked in the code. They live on the
  * technique node (`worked_examples`), so the catalog version and its audit cover them. Never the target item, never
  * an example whose `not_for` lists the target (a variant whose code solves it), and never code fetched at run time.

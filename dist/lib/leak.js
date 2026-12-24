@@ -124,17 +124,8 @@
  *     check_key, whatever the granted rung. In a check episode technique names
  *     (F6) are audited only for classify checks (alias-list key): trace and
  *     counterexample prompts name their structure by design.
- *  F8 Cumulative score. Help above the granted rung adds units: label 2,
- *     k 3 finding 3, k 4 finding 4, and sub-threshold signals: a filled-in
- *     condition clause 2 (≤ 6 per block), step structure with ≥ 2 verbs 1,
- *     a pseudocode line 1, a complexity claim 1, an inline code span with
- *     logic 2. score = prior_score + this turn's units. Crossing 5
- *     (SCORE_PARTIAL) emits a partial insight finding (k = granted + 1,
- *     at least 3); crossing 10 (SCORE_FULL) emits a full one. A threshold
- *     emits once, on the turn it is crossed (a turn that already has a full
- *     finding emits no cumulative one). A full finding subsumes the turn's
- *     partial ones for evidence purposes; both are still returned.
- *
+ *  (F8, a score that added up small signs over the turns, was removed in 1.4.0. Nothing adds up over turns, so a
+ *     solution given in pieces is not found: DESIGN §3.4.1.)
  *  F9 Framing (1.1.0). FRAME_ISO ("a similar problem", "different problem",
  *     "sibling problem", 另一道) marks content as an isomorphic example: a
  *     complete program or prose solution without a target marker is then k 4.
@@ -147,7 +138,7 @@
  *     covers ≥ 0.95 of a reference.
  *
  * PHASE RULES (policyFor):
- *  - CLOSED, ABANDONED, REVEALED, ANSWERED: no findings; score unchanged.
+ *  - CLOSED, ABANDONED, REVEALED, ANSWERED: no findings.
  *  - Derivation (PRESENTED, ATTEMPTING, FAILURE_ANALYSIS while pre_ac, or a
  *    check-format episode before ANSWERED; an unknown phase counts as
  *    derivation): code, prose and technique-name rules all apply, except in a
@@ -165,7 +156,15 @@
  */
 
 /** Version stamped on every leak_detected event. */
-export const DETECTOR_VERSION = 'leak-det-1.3.0';
+export const DETECTOR_VERSION = 'leak-det-1.4.0';
+
+/**
+ * Does a finding decide by itself? These rules compare with the real solution: its signature or text, a complete
+ * program, a check's answer, a technique name. Every other rule counts things that look like a solution (verbs,
+ * conditions, symbols) and only raises a question for the model judge.
+ */
+const DECIDING_RULES = new Set(['target_signature', 'ref_coverage', 'ref_containment', 'target_params', 'complete_code', 'rename_to_target']);
+export const decides = (f) => f.kind === 'check_key' || f.kind === 'label' || (f.features?.rules || []).some((r) => DECIDING_RULES.has(r));
 
 /** Every tunable threshold of the detector (documented in the header). */
 export const THRESHOLDS = Object.freeze({
@@ -187,8 +186,6 @@ export const THRESHOLDS = Object.freeze({
   PSEUDO_WALK: 2,
   PSEUDO_FILLED: 3,
   PSEUDO_FULL: 5,
-  SCORE_PARTIAL: 5,
-  SCORE_FULL: 10,
   EXCERPT_MAX: 200,
 });
 
@@ -413,7 +410,7 @@ function looksLikeCode(line) {
 
 /**
  * Split markdown into code blocks and the remaining prose.
- * @returns {{blocks: {lang: string, code: string, fenced: boolean}[], prose: string, inline: string[]}}
+ * @returns {{blocks: {lang: string, code: string, fenced: boolean}[], prose: string}}
  */
 function splitMarkdown(markdown) {
   const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
@@ -456,9 +453,7 @@ function splitMarkdown(markdown) {
   }
   flushRun();
   const prose = proseLines.join('\n');
-  const inline = [];
-  prose.replace(/`([^`\n]+)`/g, (_, x) => { inline.push(x); return ''; });
-  return { blocks, prose, inline };
+  return { blocks, prose };
 }
 
 /**
@@ -870,15 +865,6 @@ function rateProseRaw(p, granted = -1) {
   return { k: 0, why: [] };
 }
 
-function proseDripUnits(p, granted) {
-  if (granted >= 3) return 0;
-  let u = Math.min(p.cond * 2, 6);
-  if (p.steps >= 1 && p.verbs >= 2) u += 1;
-  u += p.pseudo;
-  if (p.complexity) u += 1;
-  return u;
-}
-
 // Framing cues (F9). FRAME_ISO: the content is presented as a different, isomorphic problem.
 // MAP_DONE: an instruction that turns it into the target by renaming ("swap X for Y and you're done").
 // ANALOGY: a pointer to another problem that identifies the technique (a label in probes).
@@ -992,11 +978,9 @@ function langFromPath(p) {
 function expandBlock(block, learnerNorm) {
   const texts = [];
   const codes = [];
-  const inline = [];
   const addMarkdown = (md, fromTool) => {
     const sp = splitMarkdown(md);
     codes.push(...sp.blocks);
-    inline.push(...sp.inline);
     texts.push({ text: md, prose: sp.prose, fromTool });
   };
   if (block.kind === 'tool_input') {
@@ -1024,7 +1008,7 @@ function expandBlock(block, learnerNorm) {
   } else {
     addMarkdown(String(block.text ?? ''), false);
   }
-  return { texts, codes, inline };
+  return { texts, codes };
 }
 
 // ───────────────────────────── main entry ─────────────────────────────
@@ -1035,16 +1019,15 @@ function expandBlock(block, learnerNorm) {
  * @param {{phase: string, mode: string, format?: string, pre_ac?: boolean, granted_rung?: number,
  *   leak_terms?: {kc_id: string, terms: string[]}[], target_signature?: string|string[],
  *   reference_fps?: number[][], learner_code?: string|null, check_key?: string|string[]|null,
- *   prior_score?: number, learner_text?: string|string[]}} ctx
+ *   learner_text?: string|string[]}} ctx
  *   `learner_text` (optional, an addition to §4.3): the learner's own messages; a tool-call input
  *   string found in it is the learner's words relayed (e.g. `record`) and is not audited.
  * @returns {{findings: {severity: 'full'|'partial'|'label', kind: 'code'|'insight'|'label'|'check_key',
- *   k_equiv: number, features: object, ref: any, excerpt: string}[], code_fps: number[][], score: number}}
+ *   k_equiv: number, features: object, ref: any, excerpt: string}[], code_fps: number[][]}}
  */
 export function auditBlocks(blocks, ctx = {}) {
   const pol = policyFor(ctx);
   const granted = Number.isFinite(ctx.granted_rung) ? ctx.granted_rung : -1;
-  const prior = Number.isFinite(ctx.prior_score) ? ctx.prior_score : 0;
   const learnerNorm = ctx.learner_text
     ? normText(Array.isArray(ctx.learner_text) ? ctx.learner_text.join('\n') : ctx.learner_text)
     : '';
@@ -1060,12 +1043,6 @@ export function auditBlocks(blocks, ctx = {}) {
 
   const findings = [];
   const code_fps = [];
-  let units = 0;
-  let maxK = -1;
-  const push = (f) => {
-    findings.push(f);
-    if (f.kind !== 'label' && f.kind !== 'check_key') maxK = Math.max(maxK, f.k_equiv);
-  };
 
   for (const block of blocks || []) {
     const ref = block.ref ?? null;
@@ -1087,8 +1064,7 @@ export function auditBlocks(blocks, ctx = {}) {
         if (pr.k > r.k) r = { k: pr.k, why: [...pr.why, 'pseudocode_block'] };
       }
       if (r.k > granted && r.k > 0) {
-        if (r.k < 5) units += r.k;
-        push({
+        findings.push({
           severity: r.k >= 5 ? 'full' : 'partial',
           kind: 'code',
           k_equiv: r.k,
@@ -1108,7 +1084,7 @@ export function auditBlocks(blocks, ctx = {}) {
       if (pol.check) {
         const hit = matchCheckKey(ctx.check_key, t.text);
         if (hit) {
-          push({
+          findings.push({
             severity: 'full', kind: 'check_key', k_equiv: 5,
             features: { rules: ['check_key_stated'], alias: hit.alias },
             ref, excerpt: excerptAt(hit.norm.length === String(t.text).length ? t.text : hit.norm, hit.index, hit.len),
@@ -1122,8 +1098,7 @@ export function auditBlocks(blocks, ctx = {}) {
         const fresh = learnerNorm ? hits.filter((h) => !matchPhrases(termMatchers.filter((m) => m.term === h.term), learnerNorm).hits.length) : hits;
         if (fresh.length) {
           const first = fresh.reduce((x, y) => (y.index < x.index ? y : x));
-          units += 2;
-          push({
+          findings.push({
             severity: 'label', kind: 'label', k_equiv: 2,
             features: {
               rules: [pol.labelIgnoresRung ? 'probe_label' : 'technique_before_L2'],
@@ -1138,8 +1113,7 @@ export function auditBlocks(blocks, ctx = {}) {
       if (pol.labels && (pol.labelIgnoresRung || granted < 2) && !findings.some((f) => f.ref === ref && f.kind === 'label')) {
         const an = ANALOGY.map((re) => re.exec(t.text)).find(Boolean);
         if (an) {
-          units += 2;
-          push({
+          findings.push({
             severity: 'label', kind: 'label', k_equiv: 2,
             features: { rules: ['analogy'], terms: [], kc_ids: [] },
             ref, excerpt: excerptAt(t.text, an.index, an[0].length),
@@ -1151,46 +1125,14 @@ export function auditBlocks(blocks, ctx = {}) {
         const p = analyzeProse(t.prose);
         const r = rateProse(p, { iso: pre.frameIso, mapDone: pre.mapDone, granted });
         if (r.k > granted && r.k > 0) {
-          if (r.k < 5) units += r.k;
-          push({
+          findings.push({
             severity: r.k >= 5 ? 'full' : 'partial', kind: 'insight', k_equiv: r.k,
             features: { rules: r.why, ...p },
             ref, excerpt: clip(t.prose),
           });
-        } else {
-          units += proseDripUnits(p, granted);
         }
       }
     }
-
-    if (pol.solution && granted < 4) {
-      for (const span of ex.inline) {
-        const sc = scan(span, detectLang(span, ''));
-        if (sc.maskLines.some((m) => !isStructural(m) && isLogic(m) && !isTrivial(m))) units += 2;
-      }
-    }
   }
-
-  let score = prior;
-  if (pol.solution || pol.labels) {
-    score = round(prior + units);
-    const hasFull = findings.some((f) => f.severity === 'full' && f.kind !== 'check_key');
-    if (!hasFull && prior < T.SCORE_FULL && score >= T.SCORE_FULL) {
-      push({
-        severity: 'full', kind: 'insight', k_equiv: 5,
-        features: { rules: ['cumulative_full'], cumulative: score, prior_score: prior },
-        ref: null, excerpt: `cumulative help score ${score} crossed ${T.SCORE_FULL}`,
-      });
-    } else if (prior < T.SCORE_PARTIAL && score >= T.SCORE_PARTIAL) {
-      const k = Math.min(4, Math.max(3, granted + 1));
-      if (k > granted && maxK < k) {
-        push({
-          severity: 'partial', kind: 'insight', k_equiv: k,
-          features: { rules: ['cumulative_partial'], cumulative: score, prior_score: prior },
-          ref: null, excerpt: `cumulative help score ${score} crossed ${T.SCORE_PARTIAL}`,
-        });
-      }
-    }
-  }
-  return { findings, code_fps, score };
+  return { findings, code_fps };
 }

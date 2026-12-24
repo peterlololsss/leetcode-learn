@@ -1,20 +1,25 @@
 // The catalog: the domain graph (KNOWLEDGE §3). Loaded from versioned JSON files into reference
-// tables; never learner state. An optional audit overlay ($LEARN_HOME/catalog-audit.json) records
-// what a person audited, and is part of the catalog hash.
-import { readFileSync, existsSync } from 'node:fs';
+// tables; never learner state. What is reviewed is a property of the shipped files: a core whose model review
+// (cores/reviews/<id>.json) covers its rows marks those rows reviewed at install (cat.coverage, computed by
+// learnctl/core.js reviewCoverage). The cores and reviews are part of the catalog hash.
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { sha256, stableStringify, pj } from './util.js';
 import { tx, setMeta } from './db.js';
 
 export const LADDERED_KINDS = new Set(['technique', 'ds', 'transform']);
 const FILES = ['kc-graph.json', 'items.json', 'check-templates.json'];
+/** The tables that hold the catalog, children first. */
+export const CATALOG_TABLES = ['check_template', 'item_transform', 'approach_kc', 'item_approach', 'item_skills', 'items', 'kc_edge', 'kc', 'skills'];
+/** The records that name catalog nodes by foreign key (schema.sql section 4). */
+const NODE_RECORDS = new Set(['skill_state', 'hypotheses', 'kc_state']);
 const COMMON = new Set(['id', 'kind', 'name', 'aliases', 'leak_terms', 'summary', 'parent', 'evidence_forms', 'sources', 'in_scope']);
 
 /**
- * Read the catalog files and the audit overlay.
- * @returns {{graph, items, templates, overlay, files: Record<string,string>, version: string}}
+ * Read the catalog files. The version hashes them together with the shipped cores and their review records.
+ * @returns {{graph, items, templates, files: Record<string,string>, version: string}}
  */
-export function readCatalog(dir, overlayPath = null) {
+export function readCatalog(dir) {
   const files = {};
   const parsed = {};
   for (const f of FILES) {
@@ -22,17 +27,15 @@ export function readCatalog(dir, overlayPath = null) {
     files[f] = sha256(text);
     parsed[f] = JSON.parse(text);
   }
-  let overlay = null;
-  if (overlayPath && existsSync(overlayPath)) {
-    const text = readFileSync(overlayPath, 'utf8');
-    files['catalog-audit.json'] = sha256(text);
-    overlay = JSON.parse(text);
+  for (const sub of ['cores', path.join('cores', 'reviews')]) {
+    const d = path.join(dir, sub);
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d).filter((x) => x.endsWith('.json')).sort()) files[path.join(sub, f).split(path.sep).join('/')] = sha256(readFileSync(path.join(d, f), 'utf8'));
   }
   return {
     graph: parsed['kc-graph.json'],
     items: parsed['items.json'].items,
     templates: parsed['check-templates.json'],
-    overlay,
     files,
     version: sha256(stableStringify(files)).slice(0, 16),
   };
@@ -50,14 +53,14 @@ export function deriveSkills(item) {
 const passesText = (p) => (p === true || p === 'true' ? 'true' : p === false || p === 'false' ? 'false' : 'unknown');
 
 /**
- * Replace the catalog tables with `cat`. Projections that reference catalog rows are cleared;
- * the caller must rebuild them from events afterwards (projector.rebuild).
+ * Replace the catalog tables with `cat`. The projections stay, except rows about a node the catalog no longer has;
+ * the caller must rebuild them from events afterwards (projector.rebuild), because the catalog decides what counts.
  */
 export function installCatalog(db, cat, { nowMs = Date.now() } = {}) {
-  const ov = cat.overlay || {};
-  const ovItems = ov.items || {};
-  const ovEdges = new Set((ov.edges || []).map((e) => `${e.type}|${e.from}|${e.to}`));
-  const ovTemplates = new Set(ov.templates || []);
+  const cov = cat.coverage || {};
+  const revItems = cov.items || new Set();
+  const revEdges = cov.edges || new Set();
+  const revTemplates = cov.templates || new Set();
   const nodes = [...(cat.graph.areas || []), ...cat.graph.nodes];
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const skillOf = (n) => {
@@ -68,13 +71,9 @@ export function installCatalog(db, cat, { nowMs = Date.now() } = {}) {
 
   tx(db, () => {
     db.exec('PRAGMA defer_foreign_keys = ON');
-    for (const t of ['settings', 'sessions', 'episodes', 'ability', 'skill_state', 'cards', 'item_exposure', 'hypotheses', 'kc_state', 'learner_link', 'plan_items', 'node_evidence',
-      'check_template', 'item_transform', 'approach_kc', 'item_approach', 'item_skills', 'items', 'kc_edge', 'kc', 'skills']) {
-      db.exec(`DELETE FROM ${t}`);
-    }
-    db.prepare(`INSERT OR REPLACE INTO catalog_versions (catalog_version, loaded_at_ms, files, audited, auditor, audited_ms)
-                VALUES (?, ?, ?, ?, ?, ?)`)
-      .run(cat.version, nowMs, JSON.stringify(cat.files), ov.catalog_audited ? 1 : 0, ov.auditor ?? null, ov.audited_ms ?? null);
+    for (const t of CATALOG_TABLES) db.exec(`DELETE FROM ${t}`);
+    db.prepare('INSERT OR REPLACE INTO catalog_versions (catalog_version, loaded_at_ms, files, reviewed_cores) VALUES (?, ?, ?, ?)')
+      .run(cat.version, nowMs, JSON.stringify(cat.files), JSON.stringify([...(cov.cores || [])].sort()));
 
     const insSkill = db.prepare('INSERT INTO skills (skill_id, name, family, description, in_scope, intro_rank) VALUES (?, ?, ?, ?, ?, ?)');
     let rank = 0;
@@ -92,43 +91,44 @@ export function installCatalog(db, cat, { nowMs = Date.now() } = {}) {
       insKc.run(n.id, n.kind, n.parent ?? null, sk, n.name, JSON.stringify(n.aliases || {}), JSON.stringify(n.leak_terms || {}),
         JSON.stringify(n.evidence_forms || []), JSON.stringify(content), n.in_scope === false ? 0 : 1, cat.version);
     }
-    const insEdge = db.prepare(`INSERT INTO kc_edge (type, from_kc, to_kc, strength, weight, discriminator, source, audited) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    const insEdge = db.prepare(`INSERT INTO kc_edge (type, from_kc, to_kc, strength, weight, discriminator, source, reviewed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const e of cat.graph.edges) {
-      const audited = e.audited || ovEdges.has(`${e.type}|${e.from}|${e.to}`) ? 1 : 0;
       insEdge.run(e.type, e.from, e.to, e.type === 'requires' ? (e.strength || 'soft') : null,
-        e.type === 'encompasses' ? (e.weight ?? 0.5) : null, e.discriminator ?? null, e.source, audited);
+        e.type === 'encompasses' ? (e.weight ?? 0.5) : null, e.discriminator ?? null, e.source, revEdges.has(`${e.type}|${e.from}|${e.to}`) ? 1 : 0);
     }
     const insItem = db.prepare(`INSERT INTO items (slug, title, lc_difficulty, b_rating, b_sd, b_source, title_leaks_pattern, content_leaks_pattern,
-                                  leak_flag_source, pool, variant_group, surface, audited, approaches_complete, catalog_version)
-                                VALUES (?, ?, ?, ?, ?, 'label_only', ?, ?, 'human', ?, ?, ?, ?, ?, ?)`);
-    const insQ = db.prepare(`INSERT INTO item_skills (slug, skill_id, role, weight, q_source, audited) VALUES (?, ?, ?, ?, 'approach_derived', ?)`);
+                                  leak_flag_source, pool, variant_group, surface, reviewed, catalog_version)
+                                VALUES (?, ?, ?, ?, ?, 'label_only', ?, ?, 'human', ?, ?, ?, ?, ?)`);
+    const insQ = db.prepare(`INSERT INTO item_skills (slug, skill_id, role, weight, q_source, reviewed) VALUES (?, ?, ?, ?, 'approach_derived', ?)`);
     const insAp = db.prepare(`INSERT INTO item_approach (slug, approach_id, label, time_bound, space_bound, passes, signature, skill_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
     const insAk = db.prepare('INSERT INTO approach_kc (slug, approach_id, kc_id, role) VALUES (?, ?, ?, ?)');
     const insXf = db.prepare('INSERT INTO item_transform (slug, kc_id, from_approach, to_approach) VALUES (?, ?, ?, ?)');
     const bLabel = { Easy: 1200, Medium: 1600, Hard: 2000 };
     for (const x of cat.items) {
-      const o = ovItems[x.slug] || {};
-      const audited = x.audited || o.audited ? 1 : 0;
-      const complete = audited && (x.approaches_complete || o.approaches_complete) ? 1 : 0;
+      const reviewed = revItems.has(x.slug) ? 1 : 0;
       insItem.run(x.slug, x.title, x.difficulty, bLabel[x.difficulty] ?? 1600, 350, x.title_leaks ? 1 : 0, x.content_leaks ? 1 : 0,
-        x.pool || 'general', x.variant_group ?? null, x.surface ?? null, audited, complete, cat.version);
+        x.pool || 'general', x.variant_group ?? null, x.surface ?? null, reviewed, cat.version);
       for (const a of x.approaches) {
         insAp.run(x.slug, a.id, a.label || a.id, a.time ?? null, a.space ?? null, passesText(a.passes), JSON.stringify(a.signature || []), a.skill ?? null);
         for (const r of a.nodes) insAk.run(x.slug, a.id, r.id, r.role);
       }
       for (const t of x.transforms || []) insXf.run(x.slug, t.node, t.from_approach, t.to_approach);
       const { primary, secondaries } = deriveSkills(x);
-      if (primary) insQ.run(x.slug, primary, 'primary', 1.0, audited);
-      for (const s of secondaries) insQ.run(x.slug, s, 'secondary', 0.3, audited);
+      if (primary) insQ.run(x.slug, primary, 'primary', 1.0, reviewed);
+      for (const s of secondaries) insQ.run(x.slug, s, 'secondary', 0.3, reviewed);
     }
     const insT = db.prepare('INSERT INTO check_template (template_id, form, kc_ids, spec, catalog_version) VALUES (?, ?, ?, ?, ?)');
     for (const t of cat.templates.templates) {
       const spec = Object.fromEntries(Object.entries(t).filter(([k]) => !['id', 'form', 'nodes'].includes(k)));
-      spec.audited = Boolean(t.audited || ovTemplates.has(t.id));
+      spec.reviewed = revTemplates.has(t.id);
       insT.run(t.id, t.form, JSON.stringify(t.nodes), JSON.stringify(spec), cat.version);
     }
     setMeta(db, 'catalog_version', cat.version);
-    const bad = db.prepare('PRAGMA foreign_key_check').all();
+    const bad = [];
+    for (const r of db.prepare('PRAGMA foreign_key_check').all()) {
+      if (NODE_RECORDS.has(r.table)) db.prepare(`DELETE FROM ${r.table} WHERE rowid = ?`).run(r.rowid);
+      else bad.push(r);
+    }
     if (bad.length) throw new Error(`catalog foreign keys broken: ${JSON.stringify(bad.slice(0, 5))}`);
   });
   return cat.version;
@@ -136,9 +136,10 @@ export function installCatalog(db, cat, { nowMs = Date.now() } = {}) {
 
 // ---------------------------------------------------------------- queries
 
-/** Catalog-level status: version and audit flag. */
+/** The installed catalog: its version and the ids of the shipped cores whose review covers their rows. */
 export function catalogStatus(db) {
-  return db.prepare('SELECT catalog_version, audited, auditor, audited_ms FROM catalog_versions ORDER BY loaded_at_ms DESC LIMIT 1').get() || null;
+  const r = db.prepare("SELECT catalog_version, reviewed_cores FROM catalog_versions WHERE catalog_version = (SELECT value FROM meta WHERE key = 'catalog_version')").get();
+  return r ? { catalog_version: r.catalog_version, reviewed_cores: pj(r.reviewed_cores, []) } : null;
 }
 
 export function itemRow(db, slug) {
@@ -160,7 +161,7 @@ export function kindIndex(db) {
 }
 
 /**
- * Approaches attribution may use for an item: approaches of audited items, or every approach in
+ * Approaches attribution may use for an item: approaches of reviewed items, or every approach in
  * Tier 0 simulation. Shape matches attribution.attribute().
  */
 export function approachesFor(db, slug, { simulation = false } = {}) {

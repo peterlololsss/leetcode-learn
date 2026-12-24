@@ -10,13 +10,8 @@ export const DEFAULT_PARAMS = Object.freeze({
   diagnostic_full_s: 720,
   retrieval_time_factor: 0.6,
   transfer_time_factor: 1.0,
-  abandon_idle_factor: 2.0, // INV-18: 2τ with no activity → abandoned
+  abandon_idle_factor: 2.0, // INV-18: 2τ with no activity → closed (abandoned, unless solved or revealed)
   active_gap_cap_s: 600,
-
-  // Hint ladder unlocks (DESIGN §2.4).
-  hint_min_delay_s: { 1: 240, 2: 240, 3: 300, 4: 300 },
-  hint_unlock_by_failure: { 1: null, 2: 'run', 3: 'submit', 4: null },
-  hint_l4_needs_failed_submit: true,
 
   // Judge rate limits.
   judge_min_interval_s: 5,

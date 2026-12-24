@@ -125,10 +125,12 @@ export function settingsTemplate() {
  * Substitute the absolute home into the template. Claude Code permission rules do not expand env vars,
  * and `//path` means an absolute path, so `//ABS_LEARN_HOME` becomes `//` + the home without its leading
  * slash. When the home's real path differs (a symlinked home, /var vs /private/var on macOS), each deny
- * rule is emitted for both spellings.
+ * rule is emitted for both spellings. On Windows Claude Code matches `C:\Users\a` as `/c/Users/a`.
  */
 export function learnerSettings(home, template = settingsTemplate()) {
-  const spellings = [...new Set([path.resolve(home), real(home)])].map((h) => h.replace(/^\/+/, '').replace(/\/+$/, ''));
+  const spellings = [...new Set([path.resolve(home), real(home)])]
+    .map((h) => (process.platform === 'win32' ? h.replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replaceAll('\\', '/') : h))
+    .map((h) => h.replace(/^\/+/, '').replace(/\/+$/, ''));
   const sub = (rule) => (rule.includes('//ABS_LEARN_HOME')
     ? spellings.map((h) => rule.split('//ABS_LEARN_HOME').join('//' + h))
     : [rule]);
@@ -163,13 +165,4 @@ export function claudeEnv(base, { home, launchId, site }) {
   delete env.LEETCODE_SESSION;
   for (const k of Object.keys(env)) if (k.startsWith('LEARNCTL_')) delete env[k];
   return env;
-}
-
-/** The plugin version from .claude-plugin/plugin.json. */
-export function pluginVersion(root = PLUGIN_ROOT, fallback = '0.0.0') {
-  try {
-    return JSON.parse(readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8')).version || fallback;
-  } catch {
-    return fallback;
-  }
 }

@@ -93,7 +93,9 @@ test('preToolUseInput rebuilds the command hook stdin from the module envelope',
 
 test('memoryWriteReason: no auto-memory writes and no memory-plugin saves from a learn conversation', () => {
   const mem = '/Users/u/.claude/projects/-Users-u-proj/memory/MEMORY.md';
-  for (const e of [{ tool: 'Write', file_path: mem }, { tool: 'Edit', file_path: mem }, { tool: 'Bash', command: `echo x >> ${mem}` },
+  const winMem = 'C:\\Users\\u\\.claude\\projects\\C--Users-u-proj\\memory\\MEMORY.md';
+  for (const e of [{ tool: 'Write', file_path: winMem }, { tool: 'Bash', command: `echo x >> '${winMem}'` }, { tool: 'PowerShell', command: `Add-Content ${winMem} x` },
+    { tool: 'Write', file_path: mem }, { tool: 'Edit', file_path: mem }, { tool: 'Bash', command: `echo x >> ${mem}` },
     { tool: 'mcp__plugin_claude-mem_mcp-search__save_memory' }, { tool: 'mcp__memory__create_entities' }, { tool: 'mcp__mem0__add_memory' }]) {
     assert.match(String(memoryWriteReason(e)), /learn session/, JSON.stringify(e));
   }
@@ -120,6 +122,8 @@ test('the guard on a fake engine: one learn conversation is isolated from every 
     assert.doesNotMatch(ctx, /FOREIGN/, 'the held startup context is dropped');
     assert.equal(r.result.block, undefined);
     assert.ok(g.toasts.some((t) => /learn mode on/.test(t)), 'the hook\'s systemMessage is shown as a toast');
+    assert.deepEqual(g.logs.map((t) => t.slice(0, 500)), g.toasts, 'and in full as a line of the transcript');
+    assert.ok(g.toastOptions.every((o) => o.timeoutMs === 20_000));
     assert.ok(!g.toasts.some((t) => /capture protection is not active/.test(t)), 'run through the guard, no missing-guard warning');
     const startRun = g.runs.find((x) => x.argv.includes('user-prompt-submit'));
     assert.equal(startRun.env.LEARN_VIA_GUARD, '1');
