@@ -400,6 +400,7 @@ export function renderHtmlMap(db, opts = {}) {
   parts.push('<title>Your learning map</title>');
   parts.push(`<style>${CSS}</style></head><body data-lens="${escapeHtml(lens)}"><main>`);
   parts.push('<h1>Your learning map</h1>');
+  if (opts.notice) parts.push(`<p><strong>${escapeHtml(opts.notice)}</strong></p>`);
   parts.push('<p class="sub">Computed only from evidence: levels come from solves; check badges are shown apart and are never levels.</p>');
   parts.push('<div class="bar" role="group" aria-label="Lens">');
   for (const [k, label] of [['all', 'All'], ['technique', 'Techniques'], ['ds', 'Data structures'], ['transform', 'Optimization moves']]) {

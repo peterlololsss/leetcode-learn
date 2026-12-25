@@ -2,12 +2,12 @@
 // catalog and projector, fake judge) with its launch turned into an in_session launch bound to the session, and
 // helpers that write synthetic Claude Code transcript entries. Fixtures are synthetic: no personal data, no
 // LeetCode statement or hint text.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { setup } from '../e2e/harness.js';
 import { HOOKS } from '../../dist/lib/hooks.js';
 import { beginAudit, safeScan, markerLine } from '../../dist/lib/foreign.js';
-import { SRC } from '../../dist/lib/events.js';
+import { appendEvent, SRC } from '../../dist/lib/events.js';
 import { uuid } from '../../dist/lib/util.js';
 
 export function inSession(o = {}) {
@@ -39,4 +39,16 @@ export function inSession(o = {}) {
 export async function commit(s, id, plan = 'scan once and remember what I have seen', conf = '70%') {
   s.say(`My plan: ${plan}. Confidence ${conf}`);
   return s.call('record', { episode_id: id, kind: 'plan', text: plan, confidence: Number(conf.replace('%', '')) / 100 });
+}
+
+/** A due re-test of two-sum, opened from the plan as episode_started stores it; the learner has not named the problem. */
+export async function openRetest(s, o = {}) {
+  s.say('what is next?');
+  const id = 'ep_retest' + uuid().slice(0, 6);
+  appendEvent(s.db, s.ctx, { type: 'episode_started', actor: 'agent', source: SRC.tutor, capture: 'observed', session_id: s.sessionId, episode_id: id, item_slug: 'two-sum', attested: 1,
+    payload: { planned_item_id: 'pi_test', mode: 'retrieval', format: 'solve', goal: 'solve', slug: 'two-sum', primary_skill: 'hashing', sanitized: 1, labels_shown: 0, unseen_at_start: 0, e0: 0,
+      time_box_s: 1800, simulation: 1, launch_mode: 'in_session', lang: 'python3', plan_reason: 'due_card', target_signature: [], ...o } });
+  mkdirSync(path.join(s.workspace, id), { recursive: true });
+  s.advance(1000);
+  return id;
 }

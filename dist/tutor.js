@@ -7,7 +7,8 @@
 //    without an open in-session launch of that session. The learner home and the upstream open on first use.
 // Env: LEARN_HOME (else CLAUDE_PLUGIN_DATA), LEARN_LAUNCH_ID, LEETCODE_SITE, LEARNER_LANG, LEETCODE_PREMIUM,
 //      TUTOR_UPSTREAM_ENTRY, TUTOR_UPSTREAM_SHA256, TUTOR_UPSTREAM_COMMAND (tests only);
-//      plugin mode reads TUTOR_SIMULATION and TUTOR_LEETCODE_SESSION (the plugin's options, from .mcp.json) and takes
+//      plugin mode reads TUTOR_SIMULATION and TUTOR_LEETCODE_SESSION (the plugin's options, from .mcp.json; an open
+//      launch says itself whether it is a simulation, and in which learner home it lies) and takes
 //      the upstream entry from config.json, where `learnctl learn start` pinned the upstream_entry option. (Claude Code
 //      does not start a plugin server whose .mcp.json names an option without a value, so the optional entry is not
 //      referenced there.)
@@ -16,7 +17,7 @@ import { serveStdio } from './lib/mcp.js';
 import { createUpstream } from './lib/upstream.js';
 import { lazyUpstream } from './lib/lazy-upstream.js';
 import { createTutor, toolDefs } from './lib/tools.js';
-import { makeCtx, validateLaunch, findInSessionLaunch } from './lib/session.js';
+import { makeCtx, validateLaunch, findInSessionLaunch, sessionHome } from './lib/session.js';
 import { learnHome, homePaths, PLUGIN_ROOT, MOCK_UPSTREAM } from './lib/paths.js';
 import { readCookie } from './lib/secrets.js';
 import { upstreamHash } from './lib/integrity.js';
@@ -128,55 +129,22 @@ function serveIsolated() {
 }
 
 function servePlugin() {
-  const home = learnHome(env);
-  const simulation = simulationOn(env);
   const off = (reason) => ({ ok: false, code: 'no_launch', reason, phase: null, allowed_next: [] });
   const OFF = 'leetcode-learn learn mode is off in this session. The learner turns it on by typing /leetcode-learn:learn at the start of a fresh session (or after /clear).';
-  let ctx = null;
-  let tutor = null;
-  let upstreamProblem;
-
-  // Which upstream, checked once, on the first attested call: the mock in simulation, else the entry pinned in
-  // config.json (learn start pins the plugin's upstream_entry option there), with the same tree hash.
-  let pinnedEntry = null;
-  function checkUpstream() {
-    if (upstreamProblem !== undefined) return upstreamProblem;
-    upstreamProblem = null;
-    if (simulation) return upstreamProblem;
-    let cfg = null;
-    try { cfg = JSON.parse(readFileSync(homePaths(home).config, 'utf8')); } catch { /* none */ }
-    if (!cfg || !cfg.upstream_entry) upstreamProblem = 'no upstream entry is pinned in config.json';
-    else if (!existsSync(cfg.upstream_entry) || upstreamHash(cfg.upstream_entry) !== cfg.upstream_sha256) upstreamProblem = 'the upstream tree does not match its pinned hash';
-    else pinnedEntry = cfg.upstream_entry;
-    return upstreamProblem;
-  }
-
-  // Tutor tools reach this proxy only after the Claude PreToolUse attestation is validated.
   const site = optionValue(env.LEETCODE_SITE) || 'global';
   const option = optionValue(env.TUTOR_LEETCODE_SESSION);
-  const credential = () => simulation ? null : readCookie(site) || option;
-  const recovery = tutorRecovery(home, site, () => ctx, () => upstream, credential);
-  const upstream = lazyUpstream(
-    (cookie) => makeUpstream(simulation ? MOCK_UPSTREAM : pinnedEntry, site, cookie),
-    credential,
-    { onAuthFailure: recovery.failed },
-  );
 
-  function launchFor(att) {
-    // Seen live: a deferred tool called before ToolSearch loaded its schema reached the tutor without the hook's _attest.
-    if (!att.attested) return { ok: false, reason: 'This tutor call carried no valid hook attestation, so it was refused. If the tool was deferred, load it with ToolSearch and call it again. If learn mode is off, the learner turns it on by typing /leetcode-learn:learn at the start of a fresh session.' };
-    const r = findInSessionLaunch(ctx.db, att.sessionId, { pluginRoot: PLUGIN_ROOT, now: ctx.now() });
-    if (!r.ok) return { ok: false, reason: OFF };
-    if (r.launch.launch_id !== att.launchId) return { ok: false, reason: `${OFF} (The attestation names another launch.)` };
-    if (Boolean(r.launch.simulation) !== simulation) return { ok: false, reason: 'The simulation option changed after learn mode started; the learner should restart Claude Code (or run /reload-plugins) and start learn mode again.' };
-    const problem = checkUpstream();
-    if (problem) return { ok: false, reason: `leetcode-learn: ${problem}. Fix it in /plugin (leetcode-learn, Configure options), then start learn mode again.` };
-    return r;
+  // One tutor for each learner home and kind of session, opened on first use. The launch says which one a call needs, not
+  // the simulation option this process started with: a conversation goes on as it began when the option changes.
+  const open = new Map();
+  function tutorOf(home, simulation) {
+    const key = JSON.stringify([home, simulation]);
+    if (!open.has(key)) open.set(key, openTutor(home, simulation));
+    return open.get(key);
   }
 
-  function ensureTutor() {
-    if (tutor) return tutor;
-    ctx = openHome(home);
+  function openTutor(home, simulation) {
+    const ctx = openHome(home);
     ctx.simSlugs = MOCK_SLUGS;
     ctx.launchOk = false;
     ctx.launch = null;
@@ -184,17 +152,62 @@ function servePlugin() {
     try { cfg = JSON.parse(readFileSync(ctx.paths.config, 'utf8')); } catch { /* defaults */ }
     ctx.lang = optionValue(env.LEARNER_LANG) || cfg.lang || 'python3';
     ctx.premium = (optionValue(env.LEETCODE_PREMIUM) ?? String(Boolean(cfg.premium))) === 'true';
-    tutor = createTutor(ctx, { upstream, launchFor, recovery });
-    return tutor;
+
+    // Which upstream, checked once, on the first attested call: the mock in simulation, else the entry pinned in
+    // config.json (learn start pins the plugin's upstream_entry option there), with the same tree hash.
+    let pinnedEntry = null;
+    let upstreamProblem;
+    function checkUpstream() {
+      if (upstreamProblem !== undefined) return upstreamProblem;
+      upstreamProblem = null;
+      if (simulation) return upstreamProblem;
+      let pinned = null;
+      try { pinned = JSON.parse(readFileSync(ctx.paths.config, 'utf8')); } catch { /* none */ }
+      if (!pinned || !pinned.upstream_entry) upstreamProblem = 'no upstream entry is pinned in config.json';
+      else if (!existsSync(pinned.upstream_entry) || upstreamHash(pinned.upstream_entry) !== pinned.upstream_sha256) upstreamProblem = 'the upstream tree does not match its pinned hash';
+      else pinnedEntry = pinned.upstream_entry;
+      return upstreamProblem;
+    }
+
+    // Tutor tools reach this proxy only after the Claude PreToolUse attestation is validated.
+    const credential = () => simulation ? null : readCookie(site) || option;
+    const recovery = tutorRecovery(home, site, () => ctx, () => upstream, credential);
+    const upstream = lazyUpstream(
+      (cookie) => makeUpstream(simulation ? MOCK_UPSTREAM : pinnedEntry, site, cookie),
+      credential,
+      { onAuthFailure: recovery.failed },
+    );
+
+    function launchFor(att) {
+      // Seen live: a deferred tool called before ToolSearch loaded its schema reached the tutor without the hook's _attest.
+      if (!att.attested) return { ok: false, reason: 'This tutor call carried no valid hook attestation, so it was refused and nothing happened. Call it again now, with the same arguments; if the tool was deferred, load it with ToolSearch first. If learn mode is off, the learner turns it on by typing /leetcode-learn:learn at the start of a fresh session.' };
+      const r = findInSessionLaunch(ctx.db, att.sessionId, { pluginRoot: PLUGIN_ROOT, now: ctx.now() });
+      if (!r.ok) return { ok: false, reason: OFF };
+      if (r.launch.launch_id !== att.launchId || Boolean(r.launch.simulation) !== simulation) return { ok: false, reason: `${OFF} (The attestation names another launch.)` };
+      const problem = checkUpstream();
+      if (problem) return { ok: false, reason: `leetcode-learn: ${problem}. Fix it in /plugin (leetcode-learn, Configure options), then start learn mode again.` };
+      return r;
+    }
+
+    return {
+      checkUpstream, recovery,
+      onCall: createTutor(ctx, { upstream, launchFor, recovery }).onCall,
+      async close() {
+        recovery.close();
+        try { await upstream.close(); } catch { /* already gone */ }
+        ctx.close();
+      },
+    };
   }
 
   // A sign-in entered in the plugin's options arrives with a restarted tutor, and no store announces it. The hook
   // refuses Run and Submit until it is checked, so check it now instead of waiting for a call.
-  if (option && !simulation && existsSync(homePaths(home).db)) {
+  const real = learnHome(env, { simulation: false });
+  if (option && existsSync(homePaths(real).db)) {
     try {
-      if (pendingForSite(home, site).length && !readCookie(site) && !checkUpstream()) {
-        ensureTutor();
-        recovery.checkOnce();
+      if (pendingForSite(real, site).length && !readCookie(site)) {
+        const t = tutorOf(real, false);
+        if (!t.checkUpstream()) t.recovery.checkOnce();
       }
     } catch { /* the notice stays, and the next tutor call works as before */ }
   }
@@ -205,15 +218,15 @@ function servePlugin() {
     instructions: INSTRUCTIONS,
     tools: toolDefs(),
     onCall: async (name, args) => {
+      const { home, launch } = sessionHome(env, args?._attest?.session_id);
+      const simulation = launch ? Boolean(launch.simulation) : simulationOn(env);
       // Never activated on this machine: no learner home is created by merely loading the plugin.
-      const r = existsSync(homePaths(home).db) ? await ensureTutor().onCall(name, args || {}) : off(OFF);
+      const r = existsSync(homePaths(home).db) ? await tutorOf(home, simulation).onCall(name, args || {}) : off(OFF);
       return { content: [{ type: 'text', text: JSON.stringify(r) }], isError: r && r.ok === false };
     },
   });
   const shutdown = async () => {
-    recovery.close();
-    try { await upstream.close(); } catch { /* already gone */ }
-    ctx?.close();
+    await Promise.all([...open.values()].map((t) => t.close()));
     process.exit(0);
   };
   process.on('SIGTERM', shutdown);

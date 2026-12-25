@@ -1,9 +1,11 @@
 // session_plan: a deterministic function of state, catalog and time (KNOWLEDGE §8 is the order):
 //   1 open episode · 2 transfer probes (≤2, only before anything else) · 3 due re-tests (≤40% budget)
-//   4 due checks (≤4, ≤15%) · 5 one integrity probe · 6 placement diagnostics · 7 acquisition from the fringe
+//   4 due checks (≤4, ≤15%) · 5 one integrity probe · 6 placement diagnostics · 6b old LeetCode solves, redone
+//   7 acquisition from the fringe
 // A learner's deferral token moves acquisition ahead of due items. Items are opaque ids to the agent.
 import { createHmac } from 'node:crypto';
-import { DAY_MS, hashInt, pj, sortBy } from './util.js';
+import { lastSwitch } from './projector.js';
+import { DAY_MS, dayOf, daysAfter, hashInt, pj, sortBy } from './util.js';
 import { timeBox } from './params.js';
 import { templates as allTemplates } from './catalog.js';
 import { isActive, instantiate, checkNodes } from './checks/index.js';
@@ -15,14 +17,27 @@ const LEARNED_UP = ['learned', 'retained', 'transferable'];
 /**
  * Placement items that come back once as scaffolded practice (core#R3C-01): the learner met the item only in
  * one closed placement diagnostic, did not solve it, did not park it or say they had seen it, and saw no
- * solution, worked example or LeetCode history of it (item_exposure.seen_via is exactly ["episode"]).
+ * solution or worked example of it. LeetCode's list does not matter: a submission made here comes back in it.
  */
 export function placementReturnSlugs(db) {
   return new Set(db.prepare(`SELECT e.slug FROM episodes e JOIN item_exposure x ON x.slug = e.slug
-                             WHERE x.seen_via = '["episode"]' AND x.n_episodes = 1 AND x.history_status IS NULL
+                             WHERE x.n_episodes = 1
+                               AND NOT EXISTS (SELECT 1 FROM json_each(x.seen_via) v WHERE v.value NOT IN ('episode', 'history_attempted', 'history_solved'))
                                AND e.mode = 'diagnostic' AND e.closed_ms IS NOT NULL
                                AND COALESCE(e.outcome, '') NOT IN ('solved', 'solved_unconsolidated', 'revealed', 'parked', 'seen_before')
                                AND NOT EXISTS (SELECT 1 FROM episodes o WHERE o.slug = e.slug AND o.episode_id <> e.episode_id)`).all().map((r) => r.slug));
+}
+
+/**
+ * Problems of the learner's LeetCode history that they have not worked on here: slug -> {status, lastMs, touchedMs}, lastMs
+ * null when LeetCode gave no date. One they only tried is practice like a new one; one they solved comes back as a
+ * re-solve (6b), also when they only visited it here (evidence.js visitOnly), which leaves no card to bring it back.
+ */
+export function historyItems(db) {
+  return new Map(db.prepare(`SELECT x.slug, x.history_status, x.history_last_ms, (SELECT MAX(closed_ms) FROM episodes WHERE slug = x.slug) AS visited FROM item_exposure x
+                             WHERE x.history_status IS NOT NULL AND (x.n_episodes = 0 OR (x.history_status = 'SOLVED' AND NOT EXISTS (SELECT 1 FROM cards WHERE slug = x.slug)
+                               AND (SELECT outcome FROM episodes WHERE slug = x.slug ORDER BY started_ms DESC, phase_event_id DESC LIMIT 1) IN ('revealed','abandoned','timeout')))`).all()
+    .map((r) => [r.slug, { status: r.history_status, lastMs: r.history_last_ms, touchedMs: r.visited === null ? r.history_last_ms : Math.max(r.visited, r.history_last_ms ?? 0) }]));
 }
 
 /**
@@ -40,6 +55,37 @@ export function sessionEmbargo(db, sessionId) {
   return out;
 }
 
+/** The core problems LeetCode lists for the learner: how many they solved, how many they only tried, and whether any is not opened here yet. */
+export function oldProblems(db) {
+  const rows = db.prepare('SELECT x.history_status AS status, x.n_episodes AS here FROM item_exposure x JOIN items i ON i.slug = x.slug WHERE i.reviewed = 1 AND i.excluded = 0 AND x.history_status IS NOT NULL').all();
+  const solved = rows.filter((r) => r.status === 'SOLVED').length;
+  return { solved, tried: rows.length - solved, total: db.prepare('SELECT COUNT(*) AS n FROM items WHERE reviewed = 1 AND excluded = 0').get().n, untouched: rows.some((r) => !r.here) };
+}
+/**
+ * Was that already said, since this record last changed between practice and simulation? It was when a problem opened with
+ * it in `say_first`, or when `ask_first` was answered: the learner wrote again and no problem had been opened in between.
+ */
+export function oldProblemsSaid(db) {
+  const since = lastSwitch(db)?.event_id ?? 0;
+  return Boolean(db.prepare(`SELECT 1 FROM events WHERE type = 'episode_started' AND event_id > ? AND json_extract(payload, '$.old_problems') = 'told' LIMIT 1`).get(since)
+    || db.prepare(`SELECT 1 FROM events p WHERE p.type = 'plan_issued' AND p.event_id > ? AND json_extract(p.payload, '$.old_problems') = 'asked'
+                     AND (SELECT e.type FROM events e WHERE e.session_id = p.session_id AND e.event_id > p.event_id AND e.type IN ('learner_message','episode_started') ORDER BY e.event_id LIMIT 1) = 'learner_message' LIMIT 1`).get(since));
+}
+
+/** How many patterns a probe may be about for this learner: the ones at "learned" or above. */
+export const eligibleSkills = (db) => db.prepare(`SELECT COUNT(*) AS n FROM skill_state ss JOIN skills k ON k.skill_id = ss.skill_id
+                                                  WHERE k.in_scope = 1 AND ss.level IN ('learned','retained','transferable')`).get().n;
+
+/**
+ * Could a probe of this skill count towards "transferable" now? Few problems are kept for probes and none is new twice, so
+ * none is used while the learner could still guess the pattern from a short list, or on the day of the skill's last probe.
+ */
+export function probeCounts(db, P, skillId, nowMs) {
+  if (eligibleSkills(db) < P.transferable_min_eligible_skills) return false;
+  const last = db.prepare("SELECT MAX(closed_ms) AS t FROM episodes WHERE mode = 'transfer' AND primary_skill = ?").get(skillId).t;
+  return last === null || dayOf(last, P.tz_offset_min) !== dayOf(nowMs, P.tz_offset_min);
+}
+
 /** Opaque, stable id for a plan entry (HMAC keyed by the learner uuid, which the agent cannot read). */
 export function plannedItemId(key, sessionId, e) {
   const h = createHmac('sha256', key).update([sessionId, e.kind, e.goal, e.slug, e.template_id, e.seed].join('|')).digest('hex');
@@ -47,10 +93,11 @@ export function plannedItemId(key, sessionId, e) {
 }
 
 /**
- * Build today's plan.
+ * Build today's plan. `listUnread`: LeetCode's list may still name problems the record does not know, so nothing that needs a
+ * problem new to the learner is planned (2 and 6); what else is planned counts as met before until the list says otherwise.
  * @returns {{items: object[], summary: object, deferred: boolean}}
  */
-export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEventId = null }) {
+export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEventId = null, listUnread = false }) {
   const P = ctx.params;
   const sim = Boolean(ctx.simulation);
   const tie = (s) => hashInt(ctx.learnerUuid, s);
@@ -76,7 +123,9 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
   const embargo = sessionEmbargo(db, sessionId);
   const unseenOk = (i) => !exposed.has(i.slug) && !(i.variant_group && (exposedGroups.has(i.variant_group) || usedGroups.has(i.variant_group))) && !usedSlugs.has(i.slug);
   const reviewedOk = (i) => sim || i.reviewed === 1;
-  const returnOk = (i) => placementBack.has(i.slug) && !usedSlugs.has(i.slug) && !(i.variant_group && usedGroups.has(i.variant_group));
+  const history = historyItems(db);
+  const again = (i) => placementBack.has(i.slug) || history.get(i.slug)?.status === 'ATTEMPTED';
+  const returnOk = (i) => again(i) && !usedSlugs.has(i.slug) && !(i.variant_group && usedGroups.has(i.variant_group));
   const plan = [];
   const add = (e) => {
     const item = e.slug ? bySlug.get(e.slug) : null;
@@ -86,15 +135,15 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
   };
   const minutes = (mode, i) => Math.round(timeBox(P, mode, i?.lc_difficulty || 'Medium') / 60);
 
-  // 2. Transfer probes: only while the session has had no other episode and no map view.
+  // 2. Transfer probes: only while the session has had no other episode and no map view, and only when they can count.
   const mapViewed = db.prepare(`SELECT 1 FROM events WHERE type = 'map_viewed' AND session_id = ?`).get(sessionId);
   const nonProbe = sessionEps.some((e) => e.mode !== 'transfer');
   const probes = [];
-  if (!nonProbe && !mapViewed) {
+  if (!nonProbe && !mapViewed && !listUnread) {
     const touched = new Set(sessionEps.map((e) => e.primary_skill).filter(Boolean));
     const cands = skills.filter((s) => {
       const st = skillState.get(s.skill_id);
-      if (!st || touched.has(s.skill_id)) return false;
+      if (!st || touched.has(s.skill_id) || !probeCounts(db, P, s.skill_id, nowMs)) return false;
       if (st.level === 'learned' || st.level === 'retained') return true;
       return st.level === 'transferable' && st.next_transfer_probe_ms !== null && st.next_transfer_probe_ms <= nowMs;
     });
@@ -112,7 +161,9 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
   // Due work (3–5), computed once; ordered after acquisition when the learner deferred.
   const due = [];
   let retestMin = 0;
-  const cards = db.prepare('SELECT * FROM cards WHERE due_ms <= ? ORDER BY due_ms, slug').all(nowMs);
+  // One they worked on at LeetCode within the last day waits: today it would show nothing.
+  const cards = db.prepare(`SELECT * FROM cards WHERE due_ms <= ? AND slug NOT IN (SELECT slug FROM item_exposure WHERE history_status = 'SOLVED' AND history_last_ms > ?)
+                            ORDER BY due_ms, slug`).all(nowMs, daysAfter(nowMs, -P.card_first_days_after_l3_or_reveal));
   const retests = [];
   for (const c of cards) {
     const i = bySlug.get(c.slug);
@@ -171,7 +222,7 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
   // not add another maxDiag placements (core#FC-04).
   const diagsDone = sessionEps.filter((e) => e.mode === 'diagnostic').length;
   for (const s of skills) {
-    if (diags.length + diagsDone >= maxDiag) break;
+    if (listUnread || diags.length + diagsDone >= maxDiag) break;
     if (goal && !goal.includes(s.skill_id)) continue;
     if (skillState.has(s.skill_id) || everEp.has(s.skill_id) || !prereqMet(s.skill_id)) continue;
     const pool = items.filter((i) => i.pool === 'general' && i.primary_skill === s.skill_id && unseenOk(i) && reviewedOk(i));
@@ -185,11 +236,47 @@ export function buildPlan(db, ctx, { sessionId, budgetMin, nowMs, deferTokenEven
     usedSlugs.add(pick.slug);
   }
 
+  // 6b. A problem they solved on LeetCode, redone from a blank file: only in a skill with nothing left to practise and not
+  // yet retained, one per skill and session, within the re-test share of the session. The skill practised longest ago comes first.
+  const old = [];
+  const inGoal = (s) => !goal || goal.includes(s);
+  const practised = new Map(db.prepare('SELECT primary_skill AS s, MAX(started_ms) AS t FROM episodes WHERE primary_skill IS NOT NULL GROUP BY primary_skill').all().map((r) => [r.s, r.t]));
+  const waited = (h) => Boolean(h) && (h.touchedMs === null || h.touchedMs <= daysAfter(nowMs, -P.card_first_days));
+  const redoOk = (i) => history.get(i.slug)?.status === 'SOLVED' && waited(history.get(i.slug)) && reviewedOk(i) && inGoal(i.primary_skill)
+    && !usedSlugs.has(i.slug) && !(i.variant_group && usedGroups.has(i.variant_group)) && !embargo.has(i.slug);
+  const redo = (i) => ({ kind: 'retest', mode: 'retrieval', format: 'solve', slug: i.slug, reason: 'history:' + i.primary_skill, skill: i.primary_skill, est_min: minutes('transfer', i) });
+  const touchedNow = new Set([...sessionEps.map((e) => e.primary_skill), ...retests.map((e) => e.skill)]);
+  const leftToPractise = (i) => i.pool === 'general' && reviewedOk(i) && (again(i) || (!exposed.has(i.slug) && !(i.variant_group && exposedGroups.has(i.variant_group))));
+  for (const s of sortBy(skills, (x) => practised.get(x.skill_id) ?? 0, (x) => skillRank.get(x.skill_id))) {
+    if (!inGoal(s.skill_id) || touchedNow.has(s.skill_id) || ['retained', 'transferable'].includes(level(s.skill_id)) || !prereqMet(s.skill_id)) continue;
+    const mine = items.filter((i) => i.primary_skill === s.skill_id);
+    if (mine.some(leftToPractise)) continue;
+    const pick = sortBy(mine.filter(redoOk), (i) => Math.abs(i.b_rating - P.medium_b), (i) => tie(i.slug))[0];
+    if (!pick) continue;
+    const e = redo(pick);
+    if (retestMin + e.est_min > P.retest_budget_share * budget && retests.length + old.length > 0) break;
+    retestMin += e.est_min;
+    old.push(e);
+    usedSlugs.add(pick.slug);
+    if (pick.variant_group) usedGroups.add(pick.variant_group);
+  }
+
   // 7. Acquisition: an optimize follow-up, a parked item, a blocked new skill, or 2–4 fringe choices.
-  const acq = acquisition(db, ctx, { items, bySlug, unseenOk, returnOk, reviewedOk, tie, sessionEps, nowMs, minutes, skillRank });
+  const acq = acquisition(db, ctx, { items, bySlug, unseenOk, returnOk, reviewedOk, tie, sessionEps, nowMs, minutes, skillRank })
+    .filter((e) => e.reason !== 'parked_resume' || !due.some((d) => d.slug === e.slug)); // set aside and due: it comes once
+
+  // Nothing to solve so far? Then one they tried on LeetCode, else one they solved there, whatever the order of the skills.
+  if (![...plan, ...due, ...diags, ...old, ...acq].some((e) => e.format === 'solve')) {
+    const last = db.prepare('SELECT primary_skill AS s FROM episodes WHERE primary_skill IS NOT NULL ORDER BY started_ms DESC, phase_event_id DESC LIMIT 1').get()?.s;
+    const first = (list) => sortBy(list, (i) => (i.primary_skill === last ? 1e15 : 0) + (practised.get(i.primary_skill) ?? 0), (i) => tie(i.slug))[0];
+    const tried = first(items.filter((i) => history.get(i.slug)?.status === 'ATTEMPTED' && returnOk(i) && reviewedOk(i) && inGoal(i.primary_skill)));
+    const solved = tried ? null : first(items.filter(redoOk));
+    if (tried) acq.push({ kind: 'acquisition', mode: 'acquisition', format: 'solve', slug: tried.slug, reason: 'tried:' + tried.primary_skill, skill: tried.primary_skill, est_min: minutes('acquisition', tried) });
+    if (solved) old.push(redo(solved));
+  }
 
   const deferred = Boolean(deferTokenEventId);
-  for (const e of deferred ? [...acq, ...due, ...diags] : [...due, ...diags, ...acq]) add(e);
+  for (const e of deferred ? [...acq, ...due, ...diags, ...old] : [...due, ...diags, ...old, ...acq]) add(e);
   for (const e of plan) e.planned_item_id = plannedItemId(ctx.learnerUuid, sessionId, e);
   return { items: plan, summary: learnerSummary(db, nowMs, servableDueNodes(db, ctx, nowMs).length, cards.length), deferred };
 }
@@ -211,7 +298,7 @@ export function pickCheck(db, ctx, tpls, node, nowMs, taken = new Set()) {
   const P = ctx.params;
   const since = nowMs - P.check_reissue_embargo_days * DAY_MS;
   const shown = db.prepare(`SELECT json_extract(payload, '$.template_id') AS t, json_extract(payload, '$.seed') AS s, json_extract(payload, '$.key_digest') AS k
-                            FROM events WHERE type = 'check_answer' AND ts_ms >= ? AND json_extract(payload, '$.graded') = 1`).all(since);
+                            FROM events WHERE type = 'check_answer' AND ts_ms >= ? AND json_extract(payload, '$.graded') = 1 AND episode_id IN (SELECT episode_id FROM episodes)`).all(since);
   const shownInst = new Set(shown.map((r) => `${r.t}:${r.s}`));
   const shownKeys = new Set(shown.map((r) => r.k).filter(Boolean));
   const covering = sortBy(tpls.filter((t) => t.nodes.includes(node)), (t) => hashInt(ctx.learnerUuid, node, t.id));
@@ -342,6 +429,6 @@ export function learnerSummary(db, nowMs, dueChecks, dueRetests) {
   const rows = db.prepare(`SELECT s.name, ss.level, ss.fragile FROM skills s JOIN skill_state ss ON ss.skill_id = s.skill_id WHERE s.in_scope = 1 ORDER BY s.intro_rank`).all();
   const by = {};
   for (const r of rows) (by[r.level] ||= []).push(r.name + (r.fragile ? ' (fragile)' : ''));
-  const indep = db.prepare(`SELECT COUNT(*) AS n FROM episodes WHERE provenance = 'independent' AND outcome IN ('solved','solved_unconsolidated')`).get().n;
+  const indep = db.prepare(`SELECT COUNT(*) AS n FROM episodes WHERE provenance = 'independent' AND evidence_w > 0 AND outcome IN ('solved','solved_unconsolidated')`).get().n;
   return { skills_by_level: by, independent_solves: indep, due_retests: dueRetests, due_checks: dueChecks };
 }

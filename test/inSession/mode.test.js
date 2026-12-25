@@ -22,11 +22,12 @@ const TUTOR = path.join(PLUGIN_ROOT, 'dist', 'tutor.js');
 /** A machine with the plugin installed: a plugin data dir (the learner home) and a hermetic environment. */
 function machine({ simulation = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'll-plug-'));
-  const data = path.join(dir, 'plugins', 'data', 'leetcode-learn-leetcode-learn');
+  const pluginData = path.join(dir, 'plugins', 'data', 'leetcode-learn-leetcode-learn');
+  const data = simulation ? path.join(pluginData, 'simulation') : pluginData; // the learner home
   const project = path.join(dir, 'project');
   mkdirSync(project, { recursive: true });
   const env = {
-    PATH: process.env.PATH, HOME: path.join(dir, 'user-home'), CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_PLUGIN_DATA: data,
+    PATH: process.env.PATH, HOME: path.join(dir, 'user-home'), USERPROFILE: path.join(dir, 'user-home'), CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_PLUGIN_DATA: pluginData,
     LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'claude.json'), LEARNCTL_NOTIFY_DRY: '1', LEARN_JUDGE_CLAUDE: path.join(dir, 'no-claude'),
     CLAUDE_PLUGIN_OPTION_SITE: 'global', CLAUDE_PLUGIN_OPTION_LANGUAGE: 'python3', CLAUDE_PLUGIN_OPTION_PREMIUM: 'false',
     CLAUDE_PLUGIN_OPTION_SIMULATION: simulation ? 'true' : 'false',
@@ -91,7 +92,7 @@ test('start: first run sets up the home, chooses the reviewed built-in core, bin
     assert.match(r.json.systemMessage, /loaded the built-in problem set/, 'the learner is told the built-in core was loaded');
     assert.doesNotMatch(r.json.systemMessage, /provisional|person/, 'no person-review label');
     assert.match(ctxText, /Setup: chose the built-in core .*checked by models and automated tests/, 'Claude gets the full setup note');
-    assert.match(r.json.systemMessage, /Created your learning data in .*Details: .*setup-log\.md/, 'the learner is told what was created, where, and where the details are');
+    assert.match(r.json.systemMessage, /Created the simulation's learning data in .*Details: .*setup-log\.md/, 'the learner is told what was created, where, and where the details are');
     assert.ok(existsSync(path.join(m.data, 'setup-log.md')), 'the details file exists');
     assert.match(r.json.systemMessage, /capture protection is not active/, 'run as a plain command hook (no guard module), the learner is told other hooks still run');
     assert.match(ctxText, /capture protection is not active/);
@@ -238,7 +239,7 @@ test('the isolated launch ignores the in-session hooks (gate, in-session judge)'
 /** A tutor started as the plugin's .mcp.json starts it: no LEARN_LAUNCH_ID, the plugin options in env. */
 function pluginTutor(m, extra = {}) {
   return new StdioClient(process.execPath, [TUTOR, 'serve'], {
-    env: { PATH: m.env.PATH, HOME: m.env.HOME, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_PLUGIN_DATA: m.data, LEARNCTL_NO_KEYCHAIN: '1',
+    env: { PATH: m.env.PATH, HOME: m.env.HOME, USERPROFILE: m.env.HOME, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_PLUGIN_DATA: m.env.CLAUDE_PLUGIN_DATA, LEARNCTL_NO_KEYCHAIN: '1',
       TUTOR_LEETCODE_SESSION: '', LEETCODE_SITE: 'global', LEARNER_LANG: 'python3',
       LEETCODE_PREMIUM: 'false', TUTOR_SIMULATION: 'true', ...extra },
   });
@@ -273,6 +274,12 @@ test('the plugin tutor: inert without a learner home; refuses calls without a va
     const once = att();
     assert.equal(body(await c.callTool('session_plan', once, { timeoutMs: 30000 })).ok, true);
     assert.equal(body(await c.callTool('session_plan', once, { timeoutMs: 30000 })).code, 'no_launch');
+    // the confirmation box stayed open for a while: the attestation is older, the answer still counts
+    const late = att();
+    const older = new DatabaseSync(path.join(m.data, 'state.db'));
+    older.prepare('UPDATE hook_attestations SET created_ms = created_ms - 3600000 WHERE nonce = ?').run(late._attest.nonce);
+    older.close();
+    assert.equal(body(await c.callTool('session_plan', late, { timeoutMs: 30000 })).ok, true, 'an hour later');
 
     // start an episode: it is tagged in_session
     // a learner-chosen problem the mock judge knows (the learner names it, as the hook records)
@@ -313,16 +320,16 @@ test('the plugin tutor: inert without a learner home; refuses calls without a va
   }
 });
 
-test('the plugin tutor refuses a launch whose simulation setting differs from its own', async () => {
+test('the plugin tutor serves a launch as what it is, whatever the simulation option says in its own process', async () => {
   const m = machine();
   const c = pluginTutor(m, { TUTOR_SIMULATION: 'false' });
   try {
     m.prompt('s1', '/leetcode-learn:learn');
     await c.start({ timeoutMs: 15000 });
     const att = m.tool('s1', 'mcp__plugin_leetcode-learn_tutor__session_plan', {}, 'tutor-attest').json.hookSpecificOutput.updatedInput;
-    const r = body(await c.callTool('session_plan', att, { timeoutMs: 15000 }));
-    assert.equal(r.code, 'no_launch');
-    assert.match(r.reason, /simulation/);
+    const r = body(await c.callTool('session_plan', att, { timeoutMs: 30000 }));
+    assert.equal(r.ok, true, JSON.stringify(r).slice(0, 300));
+    assert.equal(existsSync(path.join(m.env.CLAUDE_PLUGIN_DATA, 'state.db')), false, 'the real home stays untouched');
   } finally {
     await c.close();
     m.cleanup();

@@ -1,4 +1,4 @@
-// learnctl core: a small subset of the catalog that models wrote and models reviewed (research/11 §5, TRIAL.md).
+// learnctl core: a small subset of the catalog that models wrote and models reviewed (TRIAL.md).
 // A core lists skills, practice items, transfer reserves, check templates and a rung-1 hint per item. Its review
 // record (catalog/cores/reviews/<id>.json) pins the digest of its content rows (packetRows); at catalog install,
 // reviewCoverage marks the rows of every core whose record verifies as reviewed. `core show` validates a core and

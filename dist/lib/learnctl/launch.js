@@ -125,10 +125,11 @@ export function settingsTemplate() {
  * Substitute the absolute home into the template. Claude Code permission rules do not expand env vars,
  * and `//path` means an absolute path, so `//ABS_LEARN_HOME` becomes `//` + the home without its leading
  * slash. When the home's real path differs (a symlinked home, /var vs /private/var on macOS), each deny
- * rule is emitted for both spellings. On Windows Claude Code matches `C:\Users\a` as `/c/Users/a`.
+ * rule is emitted for both spellings. On Windows Claude Code matches `C:\Users\a` as `/c/Users/a`. `homes`: one home, or
+ * all whose state the session must not read.
  */
-export function learnerSettings(home, template = settingsTemplate()) {
-  const spellings = [...new Set([path.resolve(home), real(home)])]
+export function learnerSettings(homes, template = settingsTemplate()) {
+  const spellings = [...new Set([].concat(homes).flatMap((home) => [path.resolve(home), real(home)]))]
     .map((h) => (process.platform === 'win32' ? h.replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replaceAll('\\', '/') : h))
     .map((h) => h.replace(/^\/+/, '').replace(/\/+$/, ''));
   const sub = (rule) => (rule.includes('//ABS_LEARN_HOME')
@@ -159,10 +160,13 @@ export function claudeArgs({ copyRoot, mcpPath, settingsPath, model }) {
   return a;
 }
 
-/** The environment for claude: caller settings plus the launch and tutor site, minus any cookie. */
+/**
+ * The environment for claude: caller settings plus the launch and tutor site, minus any cookie. Without CLAUDE_PLUGIN_*
+ * too: started from a shell inside Claude Code they can be another plugin's, and Claude Code sets this plugin's itself.
+ */
 export function claudeEnv(base, { home, launchId, site }) {
   const env = { ...base, LEARN_HOME: home, LEARN_LAUNCH_ID: launchId, LEETCODE_SITE: site };
   delete env.LEETCODE_SESSION;
-  for (const k of Object.keys(env)) if (k.startsWith('LEARNCTL_')) delete env[k];
+  for (const k of Object.keys(env)) if (/^(LEARNCTL_|CLAUDE_PLUGIN_)/i.test(k)) delete env[k];
   return env;
 }

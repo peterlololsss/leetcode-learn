@@ -2,6 +2,7 @@
 import { uuid, VERSION } from './util.js';
 import { tx, getMeta } from './db.js';
 import { project } from './projector.js';
+import { CLOSE_V } from './levels.js';
 
 export const SRC = {
   tutor: `tutor/${VERSION}`,
@@ -31,7 +32,7 @@ export function appendEvent(db, ctx, ev) {
       skill_version: ctx.skillVersion ?? getMeta(db, 'skill_version'),
       catalog_version: getMeta(db, 'catalog_version'),
       attested: ev.attested ? 1 : 0,
-      payload_v: 1,
+      payload_v: ev.type === 'episode_closed' ? CLOSE_V : 1,
       payload: ev.payload || {},
     };
     // Idempotency: a hook that fires twice with the same uuid writes once.
@@ -43,7 +44,7 @@ export function appendEvent(db, ctx, ev) {
       .run(row.event_uuid, row.ts_ms, row.type, row.actor, row.source, row.capture, row.session_id, row.episode_id, row.item_slug,
         row.skill_version, row.catalog_version, row.attested, row.payload_v, JSON.stringify(row.payload));
     row.event_id = Number(r.lastInsertRowid);
-    project(db, row, ctx);
+    project(db, row, ctx, { live: true });
     return row;
   });
 }

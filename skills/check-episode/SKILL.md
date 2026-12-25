@@ -49,6 +49,7 @@ The learner answers from memory, code grades the answer, and the feedback names 
 | Their one-sentence reason | `record(episode_id, "self_explanation", <learner's words>)` |
 | The learner disputes the grade | `record(episode_id, "check_dispute", <learner's words>)` |
 | Close | `close_episode(episode_id, "answered")` |
+| They do not know, or ask for the answer | `reveal(episode_id, asked)`: counts as not known, and returns the expected answer and the rule |
 | A wrong answer that points to a misconception | `note_hypothesis(<node>, "misconception", <one sentence>, cites=[<the check_answer>])`. It only schedules a later check or problem |
 
 Do not write the answer, partial states or candidate answers anywhere before the grade comes back.

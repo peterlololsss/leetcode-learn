@@ -126,14 +126,14 @@ test('one message buys one thing; a request made with the plan buys the opening 
 
 // ------------------------------------------------------------------ the solution
 
-test('the solution: a plan first, one question when the request is the only plan, then shown; recorded as revealed', async () => {
+test('the solution: one question when they said nothing else, settled by any next message, then shown; recorded as revealed', async () => {
   const s = setup();
   try {
     const only = 'just show me the answer';
-    const { id } = await open(s);
-    s.say(only);
+    const { id } = await open(s, `two-sum. ${only}`);
     let r = await s.call('reveal', { episode_id: id, asked: only });
-    assert.equal(r.code, 'phase', 'not before a plan');
+    assert.equal(r.code, 'ask_plan_first', 'not in the turn that opened the problem');
+    assert.equal(s.lastDecision, 'deny', 'and no box opens for it');
     r = await s.call('record', { episode_id: id, kind: 'plan', text: only, asked: only });
     assert.equal(r.code, 'ask_plan_first');
     r = await s.call('record', { episode_id: id, kind: 'plan', text: only, asked: only });
@@ -157,16 +157,15 @@ test('the solution: a plan first, one question when the request is the only plan
   } finally { s.cleanup(); }
 });
 
-test('a reveal cannot skip the question by recording the request as the plan without `asked`', async () => {
+test('recording the request as the plan without `asked` neither skips the question nor asks it twice', async () => {
   const s = known();
   try {
-    const { id } = await open(s);
-    s.say('看答案');
-    await s.call('record', { episode_id: id, kind: 'plan', text: '看答案' });
-    let r = await s.call('reveal', { episode_id: id, asked: '看答案' });
+    const { id } = await open(s, 'two-sum，看答案');
+    await s.call('record', { episode_id: id, kind: 'plan', text: 'two-sum，看答案' });
+    let r = await s.call('reveal', { episode_id: id, asked: 'two-sum，看答案' });
     assert.equal(r.code, 'ask_plan_first');
-    s.say('没想法，看答案');
-    r = await s.call('reveal', { episode_id: id, asked: '没想法，看答案' });
+    s.say('没想法');
+    r = await s.call('reveal', { episode_id: id, asked: 'two-sum，看答案' });
     assert.equal(r.ok, true, JSON.stringify(r));
   } finally { s.cleanup(); }
 });
@@ -606,7 +605,10 @@ test('outside practice the plan is not taken from the message before the problem
     s.say('no idea');
     await s.call('record', { episode_id: started.episode_id, kind: 'plan', text: 'no idea' });
     r = await ask(s, started.episode_id, 'reveal', 'show me the solution');
-    assert.equal(r.code, 'diagnostic');
+    assert.equal(r.ok, true, 'the solution ends the check: ' + JSON.stringify(r));
+    assert.match(s.lastBox, /placement check\. End the check and show the solution\?/);
+    assert.equal(s.ep(started.episode_id).outcome, 'parked');
+    assert.equal(s.ep(r.now_practice.episode_id).mode, 'acquisition');
   } finally { s.cleanup(); }
 });
 
@@ -760,16 +762,18 @@ test('the rules line follows the kind of problem and fits the cap', async () => 
   assert.match(line('transfer'), /Never say whether their reasoning or approach is right\.$/);
   for (const m of ['acquisition', 'retrieval', 'transfer']) assert.match(line(m), /A request in any wording counts.*Refused, postponed or asked-about is not a request/);
   for (const l of [line('diagnostic'), line('acquisition', 'check')]) {
-    assert.match(l, /No hints, no solution, no yes or no on their reasoning\. A request to stop counts in any wording\.$/);
+    assert.match(l, /No hints, no solution, no yes or no on their reasoning\. A request to stop counts in any wording\. /);
     assert.doesNotMatch(l, /act now/);
   }
+  assert.match(line('diagnostic'), /If they ask for a hint or the solution, call request_hint or reveal: that is how the check ends\.$/);
+  assert.match(line('acquisition', 'check'), /If they do not know or want the answer, call reveal: it ends the check\.$/);
   const s = known();
   try {
     const { id } = await open(s);
     await plan(s, id);
     const text = s.say('先跳过复习，做新题').hookSpecificOutput.additionalContext;
     assert.match(text, /new material before reviews/);
-    assert.ok(text.endsWith(line('acquisition')), 'not cut by the cap: ' + text);
+    assert.ok(text.includes(line('acquisition')) && text.endsWith('Comparing this one with another is not that.'), 'not cut by the cap: ' + text);
     assert.doesNotMatch(text, /hints left|asked for/);
   } finally { s.cleanup(); }
 });

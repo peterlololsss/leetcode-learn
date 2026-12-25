@@ -26,9 +26,9 @@ function copy(from, to) {
 /** A computer with a learner home and any number of installed versions. */
 function computer() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'll 更新-'));
-  const home = path.join(dir, 'learn home');
+  const home = path.join(dir, 'learn home', 'simulation');
   const base = {
-    PATH: process.env.PATH, HOME: path.join(dir, 'user-home'), LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'claude.json'),
+    PATH: process.env.PATH, HOME: path.join(dir, 'user-home'), USERPROFILE: path.join(dir, 'user-home'), LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'claude.json'),
     LEARNCTL_CLAUDE_BIN: path.join(dir, 'no-claude'), LEARN_JUDGE_CLAUDE: path.join(dir, 'no-claude'), LEARNCTL_NOTIFY_DRY: '1',
   };
   const node = (args, env, input) => {
@@ -43,7 +43,7 @@ function computer() {
       for (const f of ['.claude-plugin', '.mcp.json', 'package.json', 'dist', 'hooks', 'skills', 'server', 'catalog', path.join('test', 'mock')]) copy(path.join(ROOT, f), path.join(root, f));
       editJson(path.join(root, '.claude-plugin', 'plugin.json'), (d) => { d.version = version; });
       change?.(root);
-      const env = { CLAUDE_PLUGIN_ROOT: root, CLAUDE_PLUGIN_DATA: home, CLAUDE_PLUGIN_OPTION_SIMULATION: 'true' };
+      const env = { CLAUDE_PLUGIN_ROOT: root, CLAUDE_PLUGIN_DATA: path.dirname(home), CLAUDE_PLUGIN_OPTION_SIMULATION: 'true' };
       return {
         root,
         hook(args, input) {

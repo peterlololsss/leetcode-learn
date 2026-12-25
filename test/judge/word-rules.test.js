@@ -357,7 +357,7 @@ test('code still blocks at once, whatever the judge says; the follow-up comes on
   } finally { end(s); }
 });
 
-test('a verdict that arrives after the problem closed changes nothing and wakes nobody', async () => {
+test('a verdict that arrives after the problem closed can clear it, never spoil it, and wakes nobody', async () => {
   for (const severity of ['none', 'full']) {
     const { s, id } = await begin();
     try {
@@ -372,11 +372,11 @@ test('a verdict that arrives after the problem closed changes nothing and wakes 
       writeFileSync(gate, '');
       assert.equal(await pending, null, severity);
       assert.equal(r.provenance, severity === 'none' ? 'contaminated' : 'independent');
-      assert.deepEqual(s.ep(id), row);
+      if (severity === 'none') assert.deepEqual([s.ep(id).provenance, s.ep(id).leak_before_ac], ['independent', 0]); else assert.deepEqual(s.ep(id), row);
       assert.equal(leaks(s).length, before);
       const call = s.events('model_call').at(-1).payload;
       assert.equal(call.ok, true, 'the call is still counted');
-      assert.equal('refs' in call, false);
+      assert.deepEqual(['refs' in call, 'late' in call], severity === 'none' ? [true, true] : [false, false]);
       replays(s);
     } finally { end(s); }
   }

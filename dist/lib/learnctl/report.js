@@ -1,11 +1,14 @@
-// learnctl report: what a trial should measure (research/11 §5, TRIAL.md), read from the event log and the
+// learnctl report: what a trial should measure (TRIAL.md), read from the event log and the
 // projections. Read-only. Simulation episodes are left out (they are never study data) unless the caller asks
-// for them, to check a setup before the trial.
+// for them, to check a setup before the trial, or the record is the simulation's.
 // sampleTurns draws real tutor turns from the session transcripts for human labelling, in the Tier 0 rater
 // format, with what the audit recorded for each turn kept in a separate key.
 import { transcriptBlocks, transcriptPath, stateAt } from '../audit.js';
 import { episodeEvents } from '../events.js';
 import { leakFates } from '../evidence.js';
+import { foreignCounts } from '../sources.js';
+import { isSimulationRecord } from '../projector.js';
+import { SIMULATION_RECORD } from './ops.js';
 import { pj, hashInt, sortBy } from '../util.js';
 import { summarizeSources } from '../foreign.js';
 
@@ -28,7 +31,9 @@ function eventsSince(db, sinceMs, types) {
 export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSimulation = false } = {}) {
   const since = sinceMs ?? 0;
   const eps = db.prepare('SELECT * FROM episodes WHERE started_ms >= ? ORDER BY started_ms').all(since);
-  const simIds = new Set(includeSimulation ? [] : eps.filter((e) => e.simulation).map((e) => e.episode_id));
+  // From the log: a simulated problem that does not count has no row in `episodes`.
+  const simulated = db.prepare("SELECT episode_id, ts_ms FROM events WHERE type = 'episode_started' AND json_extract(payload, '$.simulation') <> 0").all();
+  const simIds = new Set(includeSimulation ? [] : simulated.map((e) => e.episode_id));
   const study = eps.filter((e) => !simIds.has(e.episode_id));
   const solves = study.filter((e) => e.format === 'solve');
   const closed = study.filter((e) => e.closed_ms !== null);
@@ -66,7 +71,10 @@ export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSim
   // Counted apart, not as leaks: alarms of word rules that the judge answered, and in practice anything less than full.
   const fates = [...new Set(of('leak_detected').map((e) => e.episode_id))].flatMap((id) => leakFates(episodeEvents(db, id))).filter((x) => x.event.ts_ms >= since);
   const fate = (x) => fates.filter((l) => l.fate === x).map((l) => l.event);
-  const leaks = { by_source_severity: {}, pre_ac_full: 0, episodes_with_leak_before_ac: study.filter((e) => e.leak_before_ac).length, answered_by_judge: fate('answered').length, below_full_in_practice: fate('ignored').length };
+  const counts = (l) => l.payload.source !== 'foreign' || foreignCounts(l.payload); // the others are no findings by today's rules
+  // Answers shown while no problem was open (unopened.js) belong to no problem that was worked on.
+  const unopened = of('leak_detected').filter((e) => e.payload.unopened && (!e.payload.simulation || includeSimulation)).length;
+  const leaks = { by_source_severity: {}, pre_ac_full: 0, episodes_with_leak_before_ac: study.filter((e) => e.leak_before_ac).length, answered_by_judge: fate('answered').length, below_full_in_practice: fate('ignored').filter(counts).length };
   for (const l of fate('stands')) {
     const p = l.payload;
     inc(leaks.by_source_severity, `${p.source || (p.kind === 'judge' ? 'judge' : 'deterministic')}/${p.severity}`);
@@ -87,7 +95,7 @@ export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSim
 
   // Content from other sources in in-session learn mode (transcript source audit, foreign.js): by source, never content.
   const fctx = of('foreign_context');
-  const foreignLeaks = of('leak_detected').filter((l) => l.payload.source === 'foreign');
+  const foreignLeaks = of('leak_detected').filter((l) => l.payload.source === 'foreign' && counts(l));
   const foreign = {
     sources: summarizeSources([...fctx, ...foreignLeaks]),
     units: fctx.filter((e) => e.payload.kind === 'source').length,
@@ -104,11 +112,12 @@ export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSim
   const sessions = of('session_started');
   return {
     window: { since: sinceMs ? new Date(sinceMs).toISOString() : null, until: new Date(nowMs).toISOString() },
+    simulation_record: isSimulationRecord(db),
     simulation_included: Boolean(includeSimulation),
     core: pj(db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null),
     sessions: { started: sessions.length, ended: of('session_ended').length, models: Object.entries(sessions.reduce((o, s) => inc(o, s.payload.model || 'unrecorded'), {})).map(([k, v]) => `${k}: ${v}`) },
     episodes: {
-      study: study.length, simulation: includeSimulation ? eps.filter((e) => e.simulation).length : simIds.size, by_mode_format: byMode, by_outcome: byOutcome, by_provenance: byProvenance,
+      study: study.length, simulation: simulated.filter((e) => e.ts_ms >= since).length, by_mode_format: byMode, by_outcome: byOutcome, by_provenance: byProvenance,
       abandoned: study.filter((e) => e.outcome === 'abandoned').length,
       with_evidence: closed.filter((e) => e.evidence_w > 0).length, timed_independent_ac: study.filter((e) => e.timed_indep_ac === 1).length,
       median_active_min_solve: median(solves.filter((e) => e.closed_ms !== null).map((e) => e.active_s / 60)),
@@ -123,7 +132,8 @@ export function trialReport(db, { sinceMs = null, nowMs = Date.now(), includeSim
     },
     attribution: { first_acs: acs.length, unknown, unknown_rate: rate(unknown, acs.length), copied_from_tutor: acs.filter((e) => e.ac_by_agent_code).length },
     hints,
-    reveals: of('reveal').length,
+    reveals: of('reveal').filter((e) => !e.payload.after_ac).length,
+    shown_unopened: unopened,
     requests: { learner_messages: of('learner_message').length, hint: requests('hint_given', 'hint_requested'), reveal: requests('reveal', 'reveal_requested'), abandon: requests('episode_closed', 'abandon_requested') },
     leaks,
     judge,
@@ -140,6 +150,7 @@ const num = (x, d = 1) => (x === null || x === undefined ? '-' : Number(x).toFix
 export function renderReport(r) {
   const e = r.episodes;
   return [
+    ...(r.simulation_record ? [SIMULATION_RECORD] : []),
     `Trial report ${r.window.since ? `since ${r.window.since}` : '(all events)'} until ${r.window.until}`,
     `Core: ${r.core ? `${r.core.id} (sha256 ${String(r.core.sha256).slice(0, 12)}…)` : 'none chosen'}`,
     '',
@@ -160,6 +171,7 @@ export function renderReport(r) {
     `Hints: ${kv(r.hints.by_rung_source)}`,
     `  entry scaffolds ${r.hints.entry_scaffolds}; worked examples shown ${r.hints.worked_examples_shown}; official hints dropped: ${kv(r.hints.official_dropped)}`,
     `Reveals: ${r.reveals}. Requests: ${r.requests.hint} hint, ${r.requests.reveal} reveal, ${r.requests.abandon} abandon, over ${r.requests.learner_messages} learner messages`,
+    `Answers shown while no problem was open: ${r.shown_unopened}`,
     `Leak findings (source/severity): ${kv(r.leaks.by_source_severity)}`,
     `  full before AC ${r.leaks.pre_ac_full}; episodes with a leak before AC ${r.leaks.episodes_with_leak_before_ac}; not counted: ${r.leaks.answered_by_judge} word-rule alarms the judge answered, ${r.leaks.below_full_in_practice} less than full in practice`,
     `Judge: ${r.judge.calls} calls, ${r.judge.failed} failed, USD ${num(r.judge.cost_usd, 4)}, median ${num(r.judge.median_ms, 0)} ms`,

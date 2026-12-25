@@ -61,13 +61,12 @@ The real skill on LeetCode is recognising which technique an unlabelled problem 
 
 | Name | Default |
 |---|---|
-| `gate.transfer_min_gap_days` | 3 (no probe of a pattern within 3 days of practising it) |
 | `session.max_transfer` | 2 |
 <!-- pedagogy:end -->
 
 <!-- binding:begin id=probe-backing -->
 ## What backs this skill
 
-HARD: the tutor shows only the sanitized statement behind a planned item id (no title, tags, similar questions, hints or "follow up" notes) and keeps titles out of tool arguments, results and the workspace path (`workspace/<episode_id>/`); it picks only items the learner has not seen and refuses probes for patterns touched earlier in the session; "transferable" needs at least two unseen, unlabelled, interleaved, timed, independent solves on two different days. AUDITED: the `Stop`-hook detector flags any pattern word in your messages while a probe is open; a flagged probe is recorded as contaminated.
+HARD: the tutor shows only the sanitized statement behind a planned item id (no title, tags, similar questions, hints or "follow up" notes) and keeps titles out of tool arguments, results and the workspace path (`workspace/<episode_id>/`); it picks only items the learner has not seen and refuses probes for patterns touched earlier in the session; it plans one only when a solve can count (three patterns at "learned" or above, one probe of a pattern a day); "transferable" needs a solve after a pause ("retained") and at least two more unseen, unlabelled, interleaved, timed, independent solves on two different days, in either order, and a failed probe takes back the ones before it. AUDITED: the `Stop`-hook detector flags any pattern word in your messages while a probe is open; a flagged probe is recorded as contaminated.
 The parameter values above are set in the tutor's params file and change only through `learnctl`; editing this skill cannot change them.
 <!-- binding:end -->

@@ -6,9 +6,9 @@
 // Two kinds of session: a `learnctl study` launch (LEARN_LAUNCH_ID set) and a normal session, where the plugin is
 // inert until the learner types /leetcode-learn:learn (in-session learn mode, bound to the session id).
 import { existsSync } from 'node:fs';
-import { HOOKS, learnCommand, otherVersionHome, afterUpdate } from './lib/hooks.js';
-import { HomeError } from './lib/db.js';
-import { makeCtx, findInSessionLaunch, endedByUpdate } from './lib/session.js';
+import { HOOKS, learnCommand, otherVersionHome, afterUpdate, notRecorded } from './lib/hooks.js';
+import { HomeError, MESSAGE_WAIT_MS } from './lib/db.js';
+import { makeCtx, findInSessionLaunch, endedByUpdate, sessionHome } from './lib/session.js';
 import { learnHome, homePaths } from './lib/paths.js';
 import { parseLearnCommand, outsideLearnModeDecision, denyOutput } from './lib/inSession.js';
 
@@ -31,7 +31,7 @@ function out(obj) {
 
 /** Is learn mode on in this session now (an open in_session launch bound to it)? */
 function learnModeOn(input, env) {
-  const home = learnHome(env);
+  const { home } = sessionHome(env, input.session_id);
   if (!existsSync(homePaths(home).db)) return false;
   const ctx = makeCtx({ home, replay: false, upgrade: false });
   try {
@@ -64,7 +64,9 @@ async function main() {
   const handler = HOOKS[key];
   if (!handler) return;
   const env = process.env;
+  let home;
   if (env.LEARN_LAUNCH_ID) {
+    home = learnHome(env);
     if (IN_SESSION_ONLY.has(key)) return; // a learnctl launch: --tools is the control, and its copy carries the judge hook
   } else {
     // A normal session. The learner's own learn command starts or stops learn mode.
@@ -74,17 +76,19 @@ async function main() {
     }
     // Never activated on this machine: nothing to open, nothing to say (INV-21). The model still may not start the
     // tutor by itself.
-    if (!existsSync(homePaths(learnHome(env)).db)) {
+    ({ home } = sessionHome(env, input.session_id));
+    if (!existsSync(homePaths(home).db)) {
       if (key === 'pre-tool-use:gate') { const o = outsideLearnModeDecision(input.tool_name, input.tool_input); if (o) out(denyOutput(o.reason)); }
       return;
     }
   }
   let ctx;
   try {
-    ctx = makeCtx({ home: learnHome(env), replay: false, upgrade: false });
+    ctx = makeCtx({ home, replay: false, upgrade: false, ...(key === 'user-prompt-submit' ? { busyMs: MESSAGE_WAIT_MS } : {}) });
   } catch (e) {
     if (failClosed) out(HOOKS[key](null, input, env));
-    else if (e instanceof HomeError && !env.LEARN_LAUNCH_ID) out(otherVersionHome(key, input, env));
+    else if (e instanceof HomeError && !env.LEARN_LAUNCH_ID) out(otherVersionHome(key, input, home));
+    else if (key === 'user-prompt-submit' && (env.LEARN_LAUNCH_ID || env.LEARN_VIA_GUARD === '1')) out(notRecorded()); // a learn conversation
     return;
   }
   try {

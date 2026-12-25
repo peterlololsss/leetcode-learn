@@ -23,7 +23,9 @@ export const COMMANDS = {
     usage: 'learnctl init [--home DIR] [--site global|cn] [--lang python3] [--premium|--no-premium] [--upstream ENTRY_JS]',
     help: `Create $LEARN_HOME (default ~/.leetcode-learn, or $LEARN_HOME) with workspace/ run/ backups/ logs/ map/,
 create state.db or bring the one of an earlier version to this one, install the catalog, and write config.json
-(site, lang, premium, the upstream entry and its pinned tree hash). Without --upstream, looks for <plugin>/upstream/*/build/index.js.
+(site, lang, premium, the upstream entry and its pinned tree hash). Settings that no option names stay as they are.
+Without --upstream, keeps the pinned entry, else takes the server that npm installed in ~/leetcode-mcp-server, else
+<plugin>/upstream/*/build/index.js.
 Never modifies your Claude Code configuration: it lists (names only) other LeetCode MCP servers it finds in
 ~/.claude.json, which learner sessions deny. Prints a suggested scheduler entry instead of installing one;
 the entry runs tick.mjs in the learner home, which follows updates of the plugin.`,
@@ -82,7 +84,8 @@ judge's calls and cost, attribution UNKNOWN rate, checks, guard refusals and aba
   --json FILE                  also write the report as JSON
   --sample N --sample-out DIR  draw N tutor turns from the session transcripts for human labelling (turns.json, in the
                                Tier 0 rater format) and write the detector's verdicts separately (key.json)
-  --include-simulation         also count simulation episodes, to check a setup (never study data)`,
+  --include-simulation         also count simulation episodes, to check a setup (never study data). A simulation's own
+                               record always shows them.`,
   },
   study: {
     flags: { simulation: 'b', model: 's', 'dry-run': 'b' },
@@ -91,7 +94,9 @@ judge's calls and cost, attribution UNKNOWN rate, checks, guard refusals and aba
 write run/<launch>/mcp.json (only the tutor) and run/<launch>/settings.json, then run
   claude --plugin-dir <copy> --strict-mcp-config --mcp-config <mcp.json> --tools "Read,Glob,Grep,Skill" --settings <settings.json>
 in $LEARN_HOME/workspace. After it exits, closes the launch and finalizes the session.
-  --simulation   Tier 0: allow a core its review does not cover, use the mock upstream; evidence is never study data
+  --simulation   Tier 0: allow a core its review does not cover, use the mock upstream; evidence is never study data.
+                 Without --home or $LEARN_HOME it uses, and creates when missing, a learner home of its own: the folder
+                 simulation in the default one. Nothing from it reaches the real record.
   --model M      pass --model M to claude
   --dry-run      do everything except starting claude; print the command line as JSON (the launch stays open until it expires)`,
   },
@@ -100,9 +105,10 @@ in $LEARN_HOME/workspace. After it exits, closes the launch and finalizes the se
     usage: 'learnctl learn start --session ID [--plugin-root DIR] [--transcript FILE] [--simulation] [--upstream ENTRY_JS] [--site global|cn] [--lang L] [--premium|--no-premium] [--json]',
     help: `In-session learn mode, run by the plugin's UserPromptSubmit hook when the learner types /leetcode-learn:learn.
 Refuses when the session transcript already holds an assistant turn (start in a fresh session or after /clear),
-or when no upstream entry is configured (unless --simulation). On the first run it initializes the learner home
-(as init does) and applies the shipped core from its model review (recorded as model-reviewed, never under a
-person's name). Then it registers an in_session launch bound to the session at once and records session_started.
+or when --upstream names no server and npm installed none in ~/leetcode-mcp-server (unless --simulation). On the first run it initializes the learner home
+(as init does) and chooses the shipped core that its model review covers (as core use does). Then it registers an
+in_session launch bound to the session at once and records session_started. With --simulation and neither --home nor
+$LEARN_HOME, the learner home is the simulation's own (see study).
   --json   print one JSON line with the result (what the hook reads)`,
   },
   'learn stop': {

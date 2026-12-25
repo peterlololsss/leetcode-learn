@@ -5,12 +5,14 @@
 //
 // 1. Read the transcript (JSONL, a Claude Code-internal format: read defensively) incrementally by byte offset,
 //    progress kept per session in foreign_scan.
-// 2. Classify every entry's origin against an ALLOWLIST of trusted origins (TRUSTED below). Everything else that
-//    carries text is a foreign unit, INCLUDING entry and attachment types this code does not know.
+// 2. Drop bookkeeping lines, which never reach the model (by their structure, sources.js), and classify the origin of
+//    the others against an ALLOWLIST of trusted origins (TRUSTED_ORIGINS below). Everything else that carries text is a
+//    foreign unit. A kind this code does not know counts only when it holds the real solution, and is noted once per
+//    home, so that doctor can name it.
 // 3. Judge each foreign unit against the open episode and the catalog (assessUnit): leak.js auditBlocks with
 //    granted_rung -1 plus the item's identifiers. Findings become leak_detected (source 'foreign'); every foreign
 //    unit becomes one foreign_context event (its source, never its content); catalog items it names are embargoed
-//    for transfer probes and cold re-solves for the rest of the session (planner.sessionEmbargo).
+//    for planned transfer probes and re-tests for the rest of the session (planner.sessionEmbargo).
 // 4. Self-check: learn start puts a random marker (nonce) in leetcode-learn's own context; the first scan after
 //    start must find it inside a parsed hook-context entry. If it does not, or the transcript is unreadable, the
 //    launch is unauditable: one foreign_context(kind=unauditable) event, one notice to the learner, and every
@@ -28,35 +30,12 @@ import { appendEvent, episodeEvents } from './events.js';
 import { auditBlocks, DETECTOR_VERSION } from './leak.js';
 import { leakContext, stateAt, transcriptPath as storedTranscriptPath } from './audit.js';
 import { homePaths, PLUGIN_ROOT } from './paths.js';
+import { TRUSTED_ATTACHMENTS, TRUSTED_SYSTEM_SUBTYPES, isBookkeeping, unknownKind, sourceRule, holdsSolution, itemNames, learnerNamed } from './sources.js';
 import { pj, sha256 } from './util.js';
 
-export const FOREIGN_VERSION = 'foreign-1.0.0';
+export const FOREIGN_VERSION = 'foreign-1.1.0';
 
 // ------------------------------------------------------------------ the allowlist of trusted origins
-
-/**
- * Claude Code attachment types with no user or extension content (fixed system text, names, counters). From real
- * transcripts of Claude Code 2.1.33x. A type not listed here, and not handled below, is foreign.
- */
-export const TRUSTED_ATTACHMENTS = new Set([
-  'date', 'environment', 'model', 'auto_mode', 'auto_mode_rules', 'permission_mode', 'permission-mode',
-  'deferred_tools_delta', 'deferred_tools_record', 'skill_listing', 'agent_listing_delta', 'credential_org',
-  'session_context', 'silent_turn_reminder', 'total_tokens_reminder', 'command_permissions', 'remote_session_change',
-  'compact_file_reference', 'thinking_drop', 'ultra_effort_enter', 'ultra_effort_exit', 'read_truncation_notice',
-  'task_status', 'plan_mode', 'plan_mode_exit', 'output_style', 'token_usage', 'budget_usd', 'max_turns_reminder',
-]);
-
-/** Top-level transcript entries that are bookkeeping, never sent to the model as such. */
-export const BOOKKEEPING_TYPES = new Set([
-  'api-request', 'api-request-blob', 'api-request-route', 'api-request-shape', 'atis-latch', 'cost-state',
-  'data-flow-records', 'data-flow-incomplete', 'derived-from', 'file-history-snapshot', 'file-history-delta',
-  'last-prompt', 'mode', 'permission-mode', 'queue-operation', 'session-owner', 'tools-used', 'agent-name',
-  'bridge-session', 'custom-title', 'summary', 'tag',
-]);
-
-/** System entries (type "system") that are Claude Code's own notices. stop_hook_summary is read for hook output. */
-export const TRUSTED_SYSTEM_SUBTYPES = new Set(['turn_duration', 'compact_boundary', 'microcompact_boundary', 'api_error',
-  'informational', 'local_command']);
 
 /** The tutor's tools, in-session (plugin) and isolated (learnctl study). */
 export const TUTOR_TOOL_RE = /^mcp__(?:plugin_leetcode-learn_)?tutor__[A-Za-z0-9_-]+$/;
@@ -70,8 +49,8 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'NotebookRead']);
  * results; leetcode-learn's own skill bodies (Skill tool on leetcode-learn:*, or a skill directory under the plugin
  * root); the assistant's own output (audited by the Stop hook); compaction summaries (written by the model from
  * already-audited context); reads inside the learner workspace; ToolSearch results that only reference tools;
- * Claude Code's fixed attachment and system entries (TRUSTED_ATTACHMENTS, TRUSTED_SYSTEM_SUBTYPES); bookkeeping
- * entries (BOOKKEEPING_TYPES).
+ * what the learner's editor shows of their own workspace; Claude Code's fixed attachment and system entries and its
+ * bookkeeping lines (sources.js).
  */
 export const TRUSTED_ORIGINS = ['learner', 'assistant', 'compact_summary', 'own_hook', 'tutor', 'own_skill', 'workspace',
   'tool_reference', 'system_fixed', 'bookkeeping'];
@@ -161,12 +140,13 @@ export function contentStrings(v, key = '', out = [], depth = 0) {
 }
 const joinText = (parts) => parts.filter((s) => typeof s === 'string' && s.trim()).join('\n').slice(0, 200_000);
 
-const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(String(p)); } };
+const real = (p) => { try { return realpathSync.native(p); } catch { return path.resolve(String(p)); } };
 const inside = (p, dir) => {
   if (!p || !dir) return false;
   const a = real(p);
   const d = real(dir);
-  return a === d || a.startsWith(d + path.sep);
+  const rel = path.relative(d, a); // on Windows it ignores the letter case: an editor may write the drive in lower case
+  return !path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..';
 };
 
 /** Text of hook output JSON (or raw stdout): only what reaches the model or the learner. */
@@ -208,7 +188,8 @@ export function entryUnits(entry, cx) {
     else F(origin, text, { hookish: true });
   };
 
-  if (!e) { F({ kind: 'unparsed_line' }, raw); return out; }
+  // Still JSON, so its code is on one line until the escapes are read.
+  if (!e) { F({ kind: 'unparsed_line' }, String(raw ?? '').replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\(["\\/])/g, '$1')); return out; }
   const type = String(e.type || '');
 
   if (type === 'assistant') {
@@ -235,6 +216,18 @@ export function entryUnits(entry, cx) {
           F({ kind: 'instructions', path: f?.path ?? null, file_type: f?.type ?? null }, typeof f?.content === 'string' ? f.content : joinText(contentStrings(f)));
         }
         return out;
+      case 'nested_memory': { // an instruction file of a folder below, loaded with a file that was read there
+        const f = a.content && typeof a.content === 'object' ? a.content : a;
+        F({ kind: 'instructions', path: a.path ?? f.path ?? null, file_type: f.type && f !== a ? f.type : null }, typeof f.content === 'string' ? f.content : joinText(contentStrings(a)));
+        return out;
+      }
+      case 'opened_file_in_ide':
+      case 'selected_lines_in_ide': {
+        const p = a.filename || a.filePath || a.path || null;
+        if (p && inside(p, cx.workspace)) T({ kind: 'workspace', path: p });
+        else F({ kind: 'file', path: p, via: at }, joinText(contentStrings(a)));
+        return out;
+      }
       case 'mcp_instructions_delta': {
         const names = Array.isArray(a.addedNames) ? a.addedNames : [];
         const blocks = Array.isArray(a.addedBlocks) ? a.addedBlocks : Array.isArray(a.addedServerInstructions) ? a.addedServerInstructions : [];
@@ -318,8 +311,8 @@ export function entryUnits(entry, cx) {
     return out;
   }
 
-  if (BOOKKEEPING_TYPES.has(type)) { T({ kind: 'bookkeeping', type }); return out; }
-  // An entry type this code does not know: foreign if it carries text.
+  if (isBookkeeping(e)) { T({ kind: 'bookkeeping', type }); return out; }
+  // A line of the conversation of a type this code does not know: foreign if it carries text.
   const { message, attachment, content, ...rest } = e;
   F({ kind: 'entry', type: type || 'unknown' }, joinText(contentStrings({ message, attachment, content, rest })));
   return out;
@@ -392,33 +385,16 @@ function userUnits(e, cx, T, F, hook, out) {
 
 // "LeetCode practice" context; the plugin's own name (leetcode-learn) is not.
 const LC_RE = /\bleetcode\b(?!-learn)|力扣|刷题|\blc\s*#?\s*\d{1,4}\b/i;
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** Matchers for every catalog item: slug, title, frontend id. */
 export function itemMatchers(db) {
-  return db.prepare('SELECT slug, title, question_id FROM items').all().map((r) => {
-    const res = [];
-    if (r.slug.includes('-')) res.push(new RegExp(`(?<![\\w-])${esc(r.slug)}(?![\\w-])`, 'i'));
-    const title = String(r.title || '').trim();
-    if (title) {
-      const body = esc(title).replace(/\s+/g, '\\s+');
-      // Short plain titles are everyday phrases ("Missing Number", "Subsets"): matched only with the title's own
-      // capitalisation. Titles of three or more words, or with digits or punctuation, match in any case.
-      const distinctive = title.split(/\s+/).length >= 3 || /[^A-Za-z\s]/.test(title);
-      res.push(new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, distinctive ? 'iu' : 'u'));
-    }
-    if (Number.isInteger(r.question_id) && r.question_id > 0) {
-      res.push(new RegExp(`(?:\\bleetcode|\\blc|力扣|\\bproblem|\\bquestion|第)\\s*(?:no\\.?|#)?\\s*0*${r.question_id}(?!\\d)`, 'i'));
-    }
-    return { slug: r.slug, title, res };
-  });
+  return db.prepare('SELECT slug, title, question_id FROM items').all().map((r) => ({ slug: r.slug, title: String(r.title || '').trim(), res: itemNames(r) }));
 }
 
 const CODE_MARKERS = /^(target_signature|target_params|ref_coverage|ref_containment|ref_partial)/;
 
 /**
  * How one foreign unit bears on the open episode and the catalog.
- * rcx: {matchers, episode|null, lctx|null (leak context at the unit's time, granted_rung -1)}
+ * rcx: {matchers, episode|null, lctx|null (leak context at the unit's time, granted_rung -1), rule (sources.js sourceRule)}
  * @returns {{level: 'full'|'partial'|'technique'|'name'|'other_items'|'unrelated', mentioned: string[], current: boolean,
  *   findings: {severity, kind, k_equiv, rules, terms?}[]}}
  */
@@ -429,6 +405,7 @@ export function assessUnit(text, rcx) {
   const current = Boolean(ep && ep.slug && mentioned.includes(ep.slug));
   const others = mentioned.filter((s) => !ep || s !== ep.slug);
   const onTopic = current || others.length > 0 || LC_RE.test(t);
+  const solutionOnly = rcx.rule === 'solution';
   const findings = [];
   if (ep && rcx.lctx && ep.format === 'solve') {
     const r = auditBlocks([{ kind: 'text', text: t, ref: 'unit' }], { ...rcx.lctx, granted_rung: -1 });
@@ -438,15 +415,16 @@ export function assessUnit(text, rcx) {
       if (f.kind === 'code') accept = current || rules.some((x) => CODE_MARKERS.test(x));
       else if (f.kind === 'label') accept = onTopic;
       else accept = current; // prose walk-throughs, check keys: only about this problem
-      if (!accept) continue;
+      if (!accept || (solutionOnly && !holdsSolution(f))) continue;
       findings.push({ severity: f.severity, kind: f.kind, k_equiv: f.k_equiv, rules, terms: f.features?.terms || undefined });
     }
-    if (current) findings.push({ severity: 'label', kind: 'item_name', k_equiv: 0, rules: ['names_current_item'] });
+    if (current && !solutionOnly) findings.push({ severity: 'label', kind: 'item_name', k_equiv: 0, rules: ['names_current_item'] });
   }
   let level = 'unrelated';
   if (findings.some((f) => f.severity === 'full')) level = 'full';
   else if (findings.some((f) => f.severity === 'partial')) level = 'partial';
   else if (findings.some((f) => f.kind === 'label')) level = 'technique';
+  else if (solutionOnly) level = 'unrelated'; // a name in it says nothing
   else if (current) level = 'name';
   else if (others.length) level = 'other_items';
   return { level, mentioned, current, findings };
@@ -463,7 +441,7 @@ export function sourceLabel(o = {}) {
     case 'hook': return `hook output (${o.hook || o.event || 'hook'}${o.plugin ? `, plugin ${o.plugin}` : o.command ? `, command ${short(o.command, 60)}` : ''})`;
     case 'skill': return `the skill ${o.name || o.dir || '(unnamed)'}`;
     case 'tool_result': return `the result of ${o.tool}${o.path ? ` on ${o.path}` : ''}`;
-    case 'file': return `the file ${o.path || '(unnamed)'}`;
+    case 'file': return `the file ${o.path || '(unnamed)'}${o.via ? ' in your editor' : ''}`;
     case 'system_prompt': return o.tool ? `the description of the MCP tool ${o.tool}` : 'the system prompt';
     case 'notification': return `a ${o.origin_kind} message`;
     case 'reminder': return 'a system reminder inserted into the conversation';
@@ -483,7 +461,7 @@ export function originKey(o) {
     .map((x) => (x === undefined || x === null ? '' : String(x))).join('|');
 }
 
-function noticeFor(level, origin, ep, mentionedOthers) {
+function noticeFor(level, origin, ep, mentionedOthers, named = false) {
   const src = sourceLabel(origin);
   const cold = ep && (ep.mode === 'retrieval' || ep.mode === 'transfer');
   if (level === 'full') return `leetcode-learn: ${src} contains a solution to the open problem. This attempt is recorded as contaminated and does not count as independent.`;
@@ -494,6 +472,7 @@ function noticeFor(level, origin, ep, mentionedOthers) {
       : `leetcode-learn: ${src} names the technique of the open problem. This attempt is recorded as hinted, not as independent.`;
   }
   if (level === 'name') {
+    if (named) return null; // the learner named it first
     return cold
       ? `leetcode-learn: ${src} mentions the problem being re-tested. This attempt is recorded as contaminated and does not count.`
       : `leetcode-learn: ${src} mentions the open problem. It does not change this attempt; do not use it for help.`;
@@ -615,31 +594,39 @@ export function scanSession(db, ctx, o) {
   let nonceSeen = Boolean(st.nonce_seen);
   const seenHere = new Set();
   const notes = [];
+  const unknown = new Map();
+  const startedEv = evs?.find((e) => e.type === 'episode_started');
+  let named = null; // asked at most once per scan
+  const isNamed = () => (named ??= learnerNamed(db, startedEv));
 
   for (const entry of read.entries) {
+    const u0 = entry.e && unknownKind(entry.e);
+    if (u0) unknown.set(`${u0.where}|${u0.name}|${u0.conversation}`, u0);
     const units = entryUnits(entry, cx);
     for (const u of units) {
       result.units++;
       if (st.nonce && u.hookish && u.text.includes(st.nonce)) nonceSeen = true;
       if (u.trusted) continue;
       const unitHash = sha256(u.text).slice(0, 24);
-      if (seenHere.has(unitHash)) continue;
-      seenHere.add(unitHash);
+      const rule = sourceRule(u.origin, entry.ref);
+      if (seenHere.has(unitHash) || seenHere.has(rule + unitHash)) continue; // read by every rule already, or by this one
+      seenHere.add(rule === 'full' ? unitHash : rule + unitHash);
       let lctx = null;
       if (auditEp && baseLctx) {
         const at = Math.max(entry.ts || ctx.now(), auditEp.started_ms);
         const s = stateAt(evs, at);
         lctx = { ...baseLctx, phase: s.phase, pre_ac: s.preAc };
       }
-      const a = assessUnit(u.text, { matchers, episode: auditEp, lctx });
-      if (u.snapshot && a.level === 'unrelated') continue; // the system prompt is attributed to Claude Code unless it names something
+      const a = assessUnit(u.text, { matchers, episode: auditEp, lctx, rule });
+      // The system prompt is attributed to Claude Code unless it names something, and a text of unclear origin unless it holds the solution.
+      if ((u.snapshot || rule === 'solution') && a.level === 'unrelated') continue;
       result.foreign++;
       const fc = appendEvent(db, ctx, {
         type: 'foreign_context', actor, source, capture: 'computed', session_id: sessionId, episode_id: auditEp?.episode_id ?? null, attested: 1,
-        event_uuid: 'fctx-' + sha256(`${sessionId}|${unitHash}`).slice(0, 32),
+        event_uuid: 'fctx-' + sha256(`${sessionId}|${unitHash}${rule === 'solution' ? '|solution' : ''}`).slice(0, 32),
         payload: {
           kind: 'source', origin: u.origin, unit_hash: unitHash, entry_ref: entry.ref, chars: u.text.length, relevance: a.level,
-          mentioned_slugs: a.mentioned, embargo_slugs: a.mentioned, detector_version: FOREIGN_VERSION,
+          mentioned_slugs: a.mentioned, embargo_slugs: rule === 'solution' ? [] : a.mentioned, detector_version: FOREIGN_VERSION,
         },
       });
       const othersCount = a.mentioned.filter((s) => !auditEp || s !== auditEp.slug).length;
@@ -661,10 +648,17 @@ export function scanSession(db, ctx, o) {
         if (!ev.duplicate) { fresh = true; result.findings++; }
       }
       if (fresh && (!lctx || lctx.pre_ac)) {
-        const n = noticeFor(a.level, u.origin, auditEp, othersCount);
+        const n = noticeFor(a.level, u.origin, auditEp, othersCount, a.level === 'name' && isNamed());
         if (n) notes.push(n);
       }
     }
+  }
+
+  // Kinds this version does not know: noted once per home, for doctor.
+  for (const u of [...unknown.values()].slice(0, 50)) {
+    appendEvent(db, ctx, { type: 'foreign_context', actor, source, capture: 'computed', session_id: sessionId, attested: 1,
+      event_uuid: 'fkind-' + sha256(`${u.where}|${u.name}|${u.conversation}`).slice(0, 32),
+      payload: { kind: 'unknown_kind', ...u, detector_version: FOREIGN_VERSION } });
   }
 
   // Keep tool uses whose results may land in a later scan (bounded).
@@ -725,4 +719,12 @@ export function summarizeSources(events) {
     }
   }
   return [...by.values()].map((s) => ({ ...s, sessions: s.sessions.size })).sort((a, b) => b.findings - a.findings || b.units - a.units || a.source.localeCompare(b.source));
+}
+
+/** The kinds of transcript entries on record that this version still does not know (doctor): {where, name, conversation}[]. */
+export function unknownKinds(db) {
+  return db.prepare("SELECT payload FROM events WHERE type = 'foreign_context' AND json_extract(payload, '$.kind') = 'unknown_kind' ORDER BY event_id").all().map((r) => JSON.parse(r.payload))
+    .filter(({ where, name, conversation }) => unknownKind(where === 'line' ? { type: name, uuid: conversation ? 'u' : undefined }
+      : where === 'attachment' ? { type: 'attachment', attachment: { type: name } } : { type: 'system', subtype: name }))
+    .map(({ where, name, conversation }) => ({ where, name, conversation }));
 }

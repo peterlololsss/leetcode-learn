@@ -7,6 +7,8 @@ import { uuid } from './util.js';
 
 export const SCHEMA_VERSION = 5;
 export const BUSY_TIMEOUT_MS = 2000;
+/** The hook that stores the learner's message waits longer: a lost message makes the tutor refuse their own words. */
+export const MESSAGE_WAIT_MS = 10_000;
 
 /** A learner home that this program cannot use as it is. The message is written for the learner. */
 export class HomeError extends Error {}
@@ -18,12 +20,12 @@ export class NewSchemaError extends HomeError {}
 /**
  * Open state.db with the connection settings the schema requires.
  * @param {string} file path, or ':memory:'
- * @param {{readOnly?: boolean}} [opts]
+ * @param {{readOnly?: boolean, busyMs?: number}} [opts] busyMs: how long a statement waits for another process's lock
  */
-export function openDb(file, { readOnly = false } = {}) {
+export function openDb(file, { readOnly = false, busyMs = BUSY_TIMEOUT_MS } = {}) {
   if (file !== ':memory:' && !readOnly) mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file, { readOnly });
-  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  db.exec(`PRAGMA busy_timeout = ${busyMs}`);
   if (!readOnly && file !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;');
   return db;
@@ -57,10 +59,14 @@ export function migrate(db, { nowMs = Date.now() } = {}) {
   });
 }
 
-/** Run fn inside BEGIN IMMEDIATE … COMMIT; rolls back and rethrows on error. Re-entrant. */
+/** The connections with a transaction of `tx` open. DatabaseSync.isTransaction says it too, but only from Node 22.16 on. */
+const inside = new WeakSet();
+
+/** Run fn inside BEGIN IMMEDIATE … COMMIT; rolls back and rethrows on error. Re-entrant. Nothing else begins a transaction. */
 export function tx(db, fn) {
-  if (db.isTransaction) return fn();
+  if (inside.has(db)) return fn();
   db.exec('BEGIN IMMEDIATE');
+  inside.add(db);
   try {
     const r = fn();
     db.exec('COMMIT');
@@ -68,7 +74,24 @@ export function tx(db, fn) {
   } catch (e) {
     try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
     throw e;
+  } finally { inside.delete(db); }
+}
+
+/**
+ * Inside a `tx`: run fn, and when it fails undo what it wrote and hand the error to `failed`, so that the transaction can
+ * go on. Throws the error itself when SQLite gave up the whole transaction, as on a full disk: then the savepoint is gone too.
+ */
+export function attempt(db, fn, failed) {
+  db.exec('SAVEPOINT attempt');
+  let r;
+  try {
+    r = fn();
+    db.exec('RELEASE attempt');
+  } catch (e) {
+    try { db.exec('ROLLBACK TO attempt; RELEASE attempt'); } catch { throw e; }
+    return failed(e);
   }
+  return r;
 }
 
 /** Did it fail because another connection holds the lock (SQLITE_BUSY and its extended codes)? */

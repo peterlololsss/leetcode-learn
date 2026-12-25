@@ -1,7 +1,7 @@
 {
   "name": "leetcode-learn",
   "displayName": "LeetCode Learn",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Evidence-based LeetCode tutoring: attempt-first episodes, learner-initiated hint ladder, spaced cold re-solves and unlabelled transfer probes, judged through a guarded tutor MCP proxy. Type /leetcode-learn:learn at the start of a fresh session to turn learn mode on (hook-enforced: only reading files and the tutor work until /leetcode-learn:learn stop); `learnctl study` is the strict, isolated mode.",
   "author": {
     "name": "leetcode-learn maintainers"
@@ -23,7 +23,7 @@
     "upstream_entry": {
       "type": "file",
       "title": "Upstream LeetCode MCP server",
-      "description": "Path to build/index.js of a local build of jinzcdev/leetcode-mcp-server (v1.4.0 or v1.5.x). Needed for real practice (not for Simulation). The tutor runs it as its own child; learn mode pins its tree hash the first time and refuses a changed tree."
+      "description": "Leave this empty when you installed the server with: npm install --prefix ~/leetcode-mcp-server @jinzcdev/leetcode-mcp-server@1.5.1. Otherwise the path to build/index.js of a jinzcdev/leetcode-mcp-server (v1.4.0 or v1.5.x) in another folder. Needed for real practice (not for Simulation). The tutor runs it as its own child; learn mode pins its tree hash the first time and refuses a changed tree."
     },
     "leetcode_session": {
       "type": "string",
@@ -57,13 +57,13 @@
     "premium": {
       "type": "boolean",
       "title": "LeetCode Premium",
-      "description": "Turn on if your account has Premium, so premium problems can be planned.",
+      "description": "Turn on if your account has Premium. Without it, problems that need Premium are refused.",
       "default": false
     },
     "simulation": {
       "type": "boolean",
       "title": "Simulation (mock judge)",
-      "description": "Tier 0 simulation: use the mock judge shipped with the plugin instead of LeetCode. Nothing from it is study data.",
+      "description": "Tier 0 simulation: use the mock judge shipped with the plugin instead of LeetCode. It accepts every submission. A simulation keeps a record of its own, so nothing from it counts in your real one.",
       "default": false
     }
   }

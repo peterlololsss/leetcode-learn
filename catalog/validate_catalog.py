@@ -38,7 +38,7 @@ ALLOWED_FORMS = {
     "process": {"event"},
 }
 
-# research/03 section 3: the 25 in-scope ladder skills.
+# The 25 in-scope ladder skills (KNOWLEDGE.md).
 LEGACY_SKILLS = {
     "hashing", "two-pointers", "sliding-window", "prefix-sum", "binary-search",
     "binary-search-answer", "stack", "monotonic-stack", "linked-list", "heap",

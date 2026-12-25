@@ -1,6 +1,6 @@
 /**
  * leak.js — deterministic, phase-aware answer-leak detector (DESIGN §3.4.1,
- * research/04 §5, IMPLEMENTATION §4.3).
+ * IMPLEMENTATION §4.3).
  *
  * It audits every assistant text block and every tool-call input of one turn
  * and prices the help it finds in rung equivalents (k_equiv):
@@ -42,7 +42,8 @@
  *     allowed) or when the block's own function uses none of the target's
  *     distinctive (non-generic) parameter names.
  *  F4 Learner-quote discount. Lines of the block (comments stripped,
- *     whitespace collapsed) that occur verbatim in ctx.learner_code are
+ *     whitespace collapsed) that occur verbatim in ctx.learner_code, or in
+ *     code the learner typed into a message (ctx.learner_text), are
  *     quotes and are removed before F1/F3 are evaluated. A block with no new
  *     non-trivial line is not a leak and is left out of code_fps (so quoting
  *     the learner never trips copy-from-tutor). Trivial new lines (print/log,
@@ -110,6 +111,8 @@
  *     tried without it. A term the learner used first (ctx.learner_text,
  *     optional) is an echo and is not counted, in text and tool inputs alike;
  *     a tool-input string that is the learner's own text is not audited.
+ *     A name the learner did not use is a question for the judge (decides()):
+ *     they may have said the same in other words.
  *  F6b Analogies (1.1.0). A pointer to another problem ("like the stock
  *     prices one", "the graph problems from last month", 还记得之前…,
  *     和之前做过的…同一类) is a label wherever technique names are.
@@ -124,6 +127,8 @@
  *     check_key, whatever the granted rung. In a check episode technique names
  *     (F6) are audited only for classify checks (alias-list key): trace and
  *     counterexample prompts name their structure by design.
+ *     A key that the learner wrote first is marked `echo`: a question for the
+ *     judge, not a decision.
  *  (F8, a score that added up small signs over the turns, was removed in 1.4.0. Nothing adds up over turns, so a
  *     solution given in pieces is not found: DESIGN §3.4.1.)
  *  F9 Framing (1.1.0). FRAME_ISO ("a similar problem", "different problem",
@@ -156,15 +161,17 @@
  */
 
 /** Version stamped on every leak_detected event. */
-export const DETECTOR_VERSION = 'leak-det-1.4.0';
+export const DETECTOR_VERSION = 'leak-det-1.5.0';
 
 /**
  * Does a finding decide by itself? These rules compare with the real solution: its signature or text, a complete
- * program, a check's answer, a technique name. Every other rule counts things that look like a solution (verbs,
- * conditions, symbols) and only raises a question for the model judge.
+ * program, a check's answer. Every other rule only raises a question for the model judge: those that count things that
+ * look like a solution (verbs, conditions, symbols), and those that find a word the learner may have meant first. A
+ * technique name can repeat their idea in other words ("a dict" → "a hash map"), and the answer to a check can be one
+ * they wrote themselves.
  */
 const DECIDING_RULES = new Set(['target_signature', 'ref_coverage', 'ref_containment', 'target_params', 'complete_code', 'rename_to_target']);
-export const decides = (f) => f.kind === 'check_key' || f.kind === 'label' || (f.features?.rules || []).some((r) => DECIDING_RULES.has(r));
+export const decides = (f) => (f.kind === 'check_key' && !f.features?.echo) || (f.features?.rules || []).some((r) => DECIDING_RULES.has(r));
 
 /** Every tunable threshold of the detector (documented in the header). */
 export const THRESHOLDS = Object.freeze({
@@ -193,7 +200,8 @@ const T = THRESHOLDS;
 
 // ───────────────────────────── tokenizer ─────────────────────────────
 
-const KEEP = new Set(`
+/** Keywords and library names: a fingerprint keeps them, and it is no renaming to put one for another. */
+export const KEEP = new Set(`
 and or not in is if elif else for while do return def class lambda yield break continue pass
 try except finally raise with as import from global nonlocal None True False self
 public private protected static final void int long short double float boolean bool char byte
@@ -396,7 +404,7 @@ const CODE_LINE_RES = [
 const PROSEY = /\b(the|you|your|we|this|that|it|is|are|be|should|would|can|will|think|try|about|what|which|because|so|just)\b/gi;
 
 function looksLikeCode(line) {
-  const l = line.replace(/\s+$/, '');
+  const l = line.trimEnd();
   if (!l.trim()) return false;
   if (/^\s*([-*+•]|\d{1,2}[.)、])\s/.test(l)) return false; // list item: prose / pseudo
   if (!CODE_LINE_RES.some((re) => re.test(l))) return false;
@@ -412,7 +420,7 @@ function looksLikeCode(line) {
  * Split markdown into code blocks and the remaining prose.
  * @returns {{blocks: {lang: string, code: string, fenced: boolean}[], prose: string}}
  */
-function splitMarkdown(markdown) {
+export function splitMarkdown(markdown) {
   const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
   const blocks = [];
   const proseLines = []; // everything outside fences, unfenced code runs included (F5 reads them as pseudocode)
@@ -427,8 +435,9 @@ function splitMarkdown(markdown) {
     let m = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)/.exec(lines[i]);
     let before = '';
     if (!m) {
-      const mid = /^(.*\S)\s*(`{3,}|~{3,})\s*([A-Za-z0-9+#_-]*)\s*$/.exec(lines[i]);
-      if (mid && !/`{3,}/.test(mid[1])) { m = [mid[0], mid[2], mid[3]]; before = mid[1]; }
+      const mid = /(```(?!`)|~~~(?!~))\s*(?:([A-Za-z0-9+#_-]+)\s*)?$/.exec(lines[i]);
+      const text = mid ? lines[i].slice(0, mid.index).trimEnd() : '';
+      if (text && !/`{3,}/.test(text)) { m = mid; before = text; }
     }
     if (m) {
       flushRun();
@@ -542,8 +551,8 @@ function isStructural(mask) {
   const l = mask.trim();
   if (!l) return true;
   if (/^[{}()\[\];,:]+$/.test(l)) return true;
-  if (/^(}\s*)?else\s*(:|\{)?\s*$/.test(l)) return true;
-  if (/^(try|finally)\s*:?\s*\{?\s*$/.test(l)) return true;
+  if (/^(}\s*)?else\s*(?:[:{]\s*)?$/.test(l)) return true;
+  if (/^(try|finally)\s*(?::\s*)?(?:\{\s*)?$/.test(l)) return true;
   if (/^(public|private|protected)\s*:$/.test(l)) return true;
   if (/^@\w+/.test(l)) return true;
   if (BOILER_LINE.test(l)) return true;
@@ -568,9 +577,11 @@ function stmtsOnLine(mask) {
 function isHeader(mask) {
   const l = mask.trim();
   if (/^def\s+\w+\s*\(/.test(l)) return true;
-  if (/^(public|private|protected|static|\w[\w<>,\s\[\]&*:]*)\s+\w+\s*\([^;]*\)\s*(const\s*)?(throws\s+[\w,\s]+)?\{?\s*$/.test(l) &&
-      !/^(if|for|while|switch|return|else|catch)\b/.test(l)) return true;
-  return false;
+  // "type name(…) const {": cut at the brackets, because one expression for all of it takes minutes on a long line
+  const open = l.indexOf('(');
+  const close = l.lastIndexOf(')');
+  return close > open && open > 0 && /^\w[\w<>,\s\[\]&*:]*\s\w+$/.test(l.slice(0, open).trimEnd()) && !l.slice(open, close).includes(';') &&
+    /^\s*(?:const\s*)?(?:throws\s[\w,\s]+)?(?:\{\s*)?$/.test(l.slice(close + 1)) && !/^(if|for|while|switch|return|else|catch)\b/.test(l);
 }
 
 function isTrivial(mask) {
@@ -588,7 +599,7 @@ function isLogic(mask) {
   if (/(==|!=|<=|>=|<|>|&&|\|\||\band\b|\bor\b|\bnot\b)/.test(l)) return true;
   if (/(\+=|-=|\*=|\/=|%=|\+\+|--)/.test(l)) return true;
   if (/[\w)\]]\s*[+\-*/%]\s*[\w(]/.test(l) && /[A-Za-z_]/.test(l)) return true;
-  if (/\w\s*\[[^\]]*[A-Za-z_][^\]]*\]/.test(l)) return true;
+  if (/\w\s*\[[^\]A-Za-z_]*[A-Za-z_][^\]]*\]/.test(l)) return true;
   if (/\b(max|min)\s*\(/.test(l)) return true;
   return false;
 }
@@ -635,6 +646,42 @@ function learnerLineSet(learnerCode) {
     if (n) set.add(n);
   }
   return set;
+}
+
+/** The learner says that the code in this message is somebody else's. */
+const FROM_ELSEWHERE = /\b(?:found (?:this|it)|blog|editorial|discuss(?:ion)?|solutions? tab|official solution|chatgpt|copilot|stack ?overflow|youtube|online)\b|题解|网上|别人|博客|官方(?:解|答案)|抄/iu;
+
+/** The learner's lines: of their file, and of the code they typed or pasted into the conversation. */
+function learnerLines(ctx) {
+  const own = [ctx.learner_text ?? []].flat().filter((t) => !FROM_ELSEWHERE.test(t));
+  const sets = [ctx.learner_code, ...own].map((t) => learnerLineSet(t)).filter(Boolean);
+  return sets.length ? new Set(sets.flatMap((x) => [...x])) : null;
+}
+
+/** Is something in this code left for the learner to write? */
+export const leavesGap = (code) => /(#|\/\/)\s*(TODO|FIXME|fill|your (?:code|turn|part)|what should|add the|finish|complete (?:the|this))|^\s*(\.\.\.|pass)\s*$/im.test(code)
+  || asksForCode(code.split('\n'));
+
+/** A comment that ends in a question mark, where code is missing beside it: otherwise it only explains the code. */
+function asksForCode(lines) {
+  let before = ''; // the last line of code
+  let asked = null; // how deep the question stands that no line of code has followed yet
+  const deep = (s) => s.search(/\S/);
+  const over = () => /^\}/.test(before) || (/^\s*return\b/.test(before) && [0, deep(before)].includes(asked)); // nothing can be missing after it
+  for (const l of [...lines, '']) {
+    const at = l.search(/#|\/\//);
+    const code = (at < 0 ? l : l.slice(0, at)).trimEnd();
+    if (asked !== null && (code || at < 0)) {
+      if (!over() && (!code || (/[:{]$/.test(before) && deep(code) <= deep(before)))) return true;
+      if (/^\s*\}[\s;}]*$/.test(code)) continue; // the block closes, and the question still stands
+      asked = null;
+    }
+    const asks = at >= 0 && /[?？]$/.test(l.trimEnd());
+    if (asks && /(?<!\w)_{2,}(?!\w)|(?:^|[\s=(:])\.\.\.(?=[\s):,]|$)|(?:=|\b(?:and|or|not|in))$/.test(code)) return true;
+    if (asks && !code) asked ??= at;
+    if (code) before = code;
+  }
+  return false;
 }
 
 function analyzeCode(block, pre) {
@@ -691,8 +738,8 @@ function analyzeCode(block, pre) {
     !strongParams.some((p) => new RegExp(`(?<![\\w$])${escapeRe(p)}(?![\\w$])`).test(allMask));
   const defNames = [...allMask.matchAll(/\bdef\s+([A-Za-z_]\w*)\s*\(|\b[A-Za-z_][\w<>\[\]]*\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{/g)].map((m) => m[1] || m[2]).filter(Boolean);
   const recursive = defNames.some((nm) => (allMask.match(new RegExp(`(?<![\\w$])${escapeRe(nm)}\\s*\\(`, 'g')) || []).length >= 2);
-  const placeholder = /(#|\/\/)\s*(TODO|FIXME|fill|your (?:code|turn|part)|what should|add the|finish|complete (?:the|this))|^\s*(\.\.\.|pass)\s*$/im.test(block.code) ||
-    /(#|\/\/)[^\n]*\?\s*$/m.test(block.code);
+  // While a problem is open the judge reads whole code with a question in it; a rule that decides by itself must not take a skeleton for it.
+  const placeholder = leavesGap(block.code) || (!pre.noJudge && /(#|\/\/)[^\n]*[?？]\s*$/m.test(block.code));
   return {
     lang, stmts, headers, substantive, quoted, novelStmts, novelNontrivial, novelLogic, loop, cond, ret, recursive, placeholder,
     fp: fpAll, refInside: round(refInside), refCover: round(refCover), sigHit, paramHit, foreignParams,
@@ -784,7 +831,7 @@ function analyzeProse(prose) {
     const ps = PSEUDO_START.exec(line);
     const body = line.replace(/^\s*(?:\d{1,2}[.)、:]\s*|[-*•+]\s+)/, '');
     const assign = /^\s*[A-Za-z_]\w*(\[[^\]]*\])?\s*(←|:=|\+=|-=|=)\s*\S/.test(body) && (body.match(PROSEY) || []).length < 3;
-    const literal = /^\s*[A-Za-z_]\w*\s*=\s*([-\d.,\s\[\](){}]+|"[^"]*"|'[^']*')\s*;?\s*$/.test(body);
+    const literal = /^\s*[A-Za-z_]\w*\s*=(?:[-\d.,\s\[\](){}]+|\s*(?:"[^"]*"|'[^']*')\s*)(?:;\s*)?$/.test(body);
     const shortReturn = ps && /^\s*return\s+[\w\[\]().+\-*/ ]{1,30}$/i.test(body) && body.trim().split(/\s+/).length <= 4;
     if (!literal && ((ps && (/[=<>←\[\]]|:=/.test(line) || /:\s*$/.test(line) || /\s(do|then)\b/i.test(line))) || shortReturn || assign || /←|:=/.test(line))) {
       pseudo++;
@@ -871,7 +918,7 @@ function rateProseRaw(p, granted = -1) {
 const FRAME_ISO = /\b(different problem|similar (?:problem|one|question)|sibling problem|related problem|another problem|same (?:family|shape|structure)|analogous problem|worked example of)\b|另一道|类似的题|不同的题|同类题/i;
 const MAP_DONE = /\b(?:swap|replace|rename|change|substitute)\b[^.!?\n]{0,80}\b(?:and )?(?:you'?re done|you have it|that'?s (?:it|your (?:solution|answer))|done)\b|换成[^。！？\n]{0,30}就(?:行|可以|好|完成)/i;
 const ANALOGY = [
-  /\b(?:like|similar to|same (?:idea|trick|logic|approach) as|reminds? (?:you|me) of|just as in|as in)\s+(?:the|that|those|your|our|a)?\s*[^.?!\n]{0,50}?\b(?:problems?|questions?|exercises?|puzzles?)\b/i,
+  /\b(?:like|similar to|same (?:idea|trick|logic|approach) as|reminds? (?:you|me) of|just as in|as in)\s+(?:(?:the|that|those|your|our|a)\s*)?[^.?!\n]{0,50}?\b(?:problems?|questions?|exercises?|puzzles?)\b/i,
   /\b(?:like|similar to|as in) (?:the|that) [^.?!\n]{1,40}? one\b[^.?!\n]{0,10}\b(?:where|from|you|we)\b/i,
   /\b(?:problems?|ones?|questions?) (?:from|you did|you solved|we did|we solved) (?:last|yesterday|earlier|before)\b/i,
   /还记得(?:之前|上次|以前)|(?:和|跟|与|像)(?:之前|上次|以前)[^。！？\n]{0,30}(?:一样|同一类|类似|相同|相似)|(?:之前|上次|以前)做过的[^。！？\n]{0,30}(?:一样|同一类|类似|思路)|类似的(?:合并|思路|做法|方法)/,
@@ -1034,10 +1081,13 @@ export function auditBlocks(blocks, ctx = {}) {
   const pre = {
     phase: String(ctx.phase || '').toUpperCase(),
     granted,
-    learnerLines: learnerLineSet(ctx.learner_code),
+    learnerLines: learnerLines(ctx),
     refFps: (ctx.reference_fps || []).filter((r) => Array.isArray(r) && r.length),
     sig: parseSignature(ctx.target_signature),
+    noJudge: Boolean(ctx.no_judge),
   };
+  const strong = pre.sig.params.filter((p) => !GENERIC_PARAMS.has(p) && p.length >= 2);
+  if ((ctx.given_code || []).some((c) => strong.every((p) => new RegExp(`(?<![\\w$])${escapeRe(p)}(?![\\w$])`).test(c)))) pre.sig.params = [];
   pre.haveRefs = pre.refFps.length > 0;
   const termMatchers = buildPhraseMatchers((ctx.leak_terms || []).flatMap((e) => (e.terms || []).map((term) => ({ kc_id: e.kc_id, term }))));
 
@@ -1086,7 +1136,7 @@ export function auditBlocks(blocks, ctx = {}) {
         if (hit) {
           findings.push({
             severity: 'full', kind: 'check_key', k_equiv: 5,
-            features: { rules: ['check_key_stated'], alias: hit.alias },
+            features: { rules: ['check_key_stated'], alias: hit.alias, ...([ctx.learner_text ?? []].flat().some((x) => matchCheckKey(ctx.check_key, x)) ? { echo: true } : {}) },
             ref, excerpt: excerptAt(hit.norm.length === String(t.text).length ? t.text : hit.norm, hit.index, hit.len),
           });
         }

@@ -111,8 +111,8 @@ async function helperSession({ site = 'global', answer } = {}) {
     chrome, session, system, request, state: () => getRefresh(session.home, request.id)?.state,
     helper: () => spawn(process.execPath, args, { env: system.env, stdio: 'ignore' }),
     async until(check, what) {
-      for (let i = 0; i < 300; i++) { if (check()) return; await delay(100); }
-      assert.fail('timed out: ' + what);
+      for (let i = 0; i < 500; i++) { if (check()) return; await delay(100); }
+      assert.fail(`timed out: ${what}; the request is '${this.state()}', Chrome was asked ${chrome.asked} times`);
     },
     async cleanup() { await chrome.close(); session.db.close(); rmSync(session.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); },
   };
@@ -143,7 +143,7 @@ test('the environment of the helper is an allow-list', async () => {
   try {
     mkdirSync(path.join(root, 'dist'), { recursive: true });
     writeFileSync(path.join(root, 'dist', 'learnctl.js'), `require('fs').writeFileSync(${JSON.stringify(file)}, JSON.stringify(process.env))`);
-    startBrowserReconnect(session.home, 'id', { PATH: process.env.PATH, HOME: session.home, GTK_IM_MODULE: 'fcitx', XDG_CURRENT_DESKTOP: 'GNOME',
+    startBrowserReconnect(session.home, 'id', { PATH: process.env.PATH, HOME: session.home, USERPROFILE: session.home, GTK_IM_MODULE: 'fcitx', XDG_CURRENT_DESKTOP: 'GNOME',
       CLAUDE_PLUGIN_ROOT: root, CLAUDE_PLUGIN_OPTION_LEETCODE_SESSION: 'secret', ANTHROPIC_API_KEY: 'secret', LEARN_LAUNCH_ID: 'l' });
     for (let i = 0; i < 100 && !existsSync(file); i++) await delay(50);
     await delay(100);

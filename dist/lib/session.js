@@ -1,7 +1,7 @@
 // Process context and INV-21 (inert outside learnctl): launch lookup, session binding, attestation.
 import { realpathSync, existsSync } from 'node:fs';
 import { openDb, migrate, requireSchema, getMeta } from './db.js';
-import { homePaths, pluginVersion, PLUGIN_ROOT } from './paths.js';
+import { homePaths, learnHome, learnHomes, pluginVersion, PLUGIN_ROOT } from './paths.js';
 import { loadParams, paramsHash } from './params.js';
 import { rebuildIfOutdated } from './projector.js';
 import { upgradeHome } from './upgrade.js';
@@ -14,9 +14,9 @@ import { upgradeHome } from './upgrade.js';
  * @param {{home: string, now?: () => number, env?: object, readOnly?: boolean, replay?: boolean, upgrade?: boolean}} o
  * @throws {HomeError} the home has another schema and cannot be used now; nothing in it was changed
  */
-export function makeCtx({ home, now = () => Date.now(), env = process.env, readOnly = false, replay = !readOnly, upgrade = !readOnly }) {
+export function makeCtx({ home, now = () => Date.now(), env = process.env, readOnly = false, replay = !readOnly, upgrade = !readOnly, busyMs }) {
   const paths = homePaths(home);
-  const db = openDb(paths.db, { readOnly });
+  const db = openDb(paths.db, { readOnly, busyMs });
   try {
     const params = loadParams(paths.params);
     const ctx = {
@@ -84,6 +84,29 @@ export function endedByUpdate(db, sessionId, { pluginRoot, now }) {
 }
 
 /**
+ * The learner home of an agent session, with the launch that is open there for it. The open launch decides, not the
+ * simulation option: a conversation goes on in the home where it began when the option changes under it. Without one it
+ * is the option's home. With `pluginRoot` a launch that an update of the plugin ended does not count.
+ * @returns {{home: string, launch: object|null}}
+ */
+export function sessionHome(env, sessionId, { pluginRoot = null, now = Date.now() } = {}) {
+  let found = null;
+  for (const home of sessionId ? learnHomes(env) : []) {
+    const file = homePaths(home).db;
+    if (!existsSync(file)) continue;
+    let db;
+    try {
+      db = openDb(file, { readOnly: true });
+      const { launch } = findInSessionLaunch(db, String(sessionId), { now });
+      if (!launch || (pluginRoot && endedByUpdate(db, String(sessionId), { pluginRoot, now }))) continue;
+      if (!found || launch.created_ms > found.launch.created_ms) found = { home, launch };
+    } catch { /* a home that cannot be read has no say; the caller finds the reason when it opens the one it needs */
+    } finally { db?.close(); }
+  }
+  return found ?? { home: learnHome(env), launch: null };
+}
+
+/**
  * The launch of a hook or tutor call: LEARN_LAUNCH_ID (an isolated `learnctl study` launch, INV-21 unchanged),
  * else the in_session launch bound to the session.
  */
@@ -129,7 +152,7 @@ export function consumeAttestation(db, attest, { nowMs, maxAgeS }) {
   if (nowMs - r.created_ms > maxAgeS * 1000) return no;
   db.prepare('UPDATE hook_attestations SET consumed_ms = ? WHERE nonce = ? AND consumed_ms IS NULL').run(nowMs, r.nonce);
   // launch_id comes from the hook's row, never from the call's arguments.
-  return { attested: true, sessionId: r.session_id, launchId: r.launch_id ?? null };
+  return { attested: true, sessionId: r.session_id, launchId: r.launch_id ?? null, at: r.created_ms };
 }
 
 /** Does a path exist? (small helper for doctor-style checks) */

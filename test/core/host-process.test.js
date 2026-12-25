@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { realpathSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hostProcess, hasEnded, launchEnded, launchProcesses, recordProcess } from '../../dist/lib/host-process.js';
@@ -73,5 +74,47 @@ test('a new process with the id of an old one is recorded at a resume', () => ru
   assert.equal(launchEnded(db, 'l'), true);
   recordProcess(db, 'l', env, { fresh: true });
   assert.equal(launchEnded(db, 'l'), false);
+  db.close();
+}));
+
+/** Run with this computer under another name, as after a change of network. */
+async function renamed(run) {
+  const { hostname } = os;
+  os.hostname = () => 'Another-Name.local';
+  try { return await run(); } finally { os.hostname = hostname; }
+}
+const oldPlace = (name) => [process.platform, name].join(' '); // as 0.3.0 wrote it on macOS and Windows
+
+test('a computer that changes its name is still this computer', { skip: process.platform === 'win32' && 'a Windows computer keeps its name when the network changes' }, () => running(async ({ env, kill }) => {
+  const db = new DatabaseSync(':memory:');
+  recordProcess(db, 'l', env);
+  const p = hostProcess(env);
+  await renamed(async () => {
+    assert.equal(launchEnded(db, 'l'), false, 'it runs');
+    assert.equal(launchEnded(db, 'l', hostProcess(env)), true, 'the same process has another conversation now');
+    await kill();
+    assert.equal(hasEnded(p), true);
+    assert.equal(launchEnded(db, 'l'), true);
+  });
+  db.close();
+}));
+
+test('macOS: a place that 0.3.0 wrote under another name is this computer when the transcript is here', { skip: process.platform !== 'darwin' }, () => running(async ({ env, kill }) => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE events (event_id INTEGER PRIMARY KEY, type TEXT, payload TEXT)');
+  const launch = (id, place, transcript) => {
+    recordProcess(db, id, env, { process: { ...hostProcess(env), place } });
+    db.prepare("INSERT INTO events (type, payload) VALUES ('session_started', ?)").run(JSON.stringify({ launch_id: id, transcript_path: transcript }));
+  };
+  const file = new URL(import.meta.url).pathname;
+  launch('here', oldPlace('Old-Name'), decodeURIComponent(file));
+  launch('elsewhere', oldPlace('Old-Name'), '/Users/someone/.claude/projects/x/s.jsonl');
+  launch('unknown', oldPlace('Old-Name'), null);
+  launch('same name', oldPlace(os.hostname().split('.')[0]), null);
+  launch('other computer', 'darwin #0123456789abcdef', decodeURIComponent(file));
+  const ended = () => ['here', 'elsewhere', 'unknown', 'same name', 'other computer'].filter((id) => launchEnded(db, id));
+  assert.deepEqual(ended(), [], 'it runs');
+  await kill();
+  assert.deepEqual(ended(), ['here', 'same name']);
   db.close();
 }));

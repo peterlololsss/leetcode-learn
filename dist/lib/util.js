@@ -45,6 +45,35 @@ export function dayOf(ms, tzOffsetMin = 0) {
 
 export const days = (ms) => ms / DAY_MS;
 
+/** The time `n` days after `ms`, in whole milliseconds: intervals are fractions of a day, and the schema's INTEGER columns refuse a fraction. */
+export const daysAfter = (ms, n) => Math.round(ms + n * DAY_MS);
+
+/**
+ * LeetCode's date of a submission in whole seconds, or null when it cannot be read: ISO text (without a zone it is UTC,
+ * whatever this computer's zone is), or a number of seconds or milliseconds.
+ */
+export function submittedAtS(value, nowMs) {
+  const text = String(value ?? '').trim();
+  let ms = NaN;
+  if (/^\d+(\.\d+)?$/.test(text)) ms = Number(text) > 1e11 ? Number(text) : Number(text) * 1000;
+  else if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
+    const iso = text.replace(' ', 'T');
+    ms = Date.parse(/T.*(Z|[+-]\d{2}:?\d{2})$/i.test(iso) || !iso.includes('T') ? iso : iso + 'Z');
+  }
+  // LeetCode opened in 2010. A clock may be off by up to a day; what lies further ahead is no date of a submission.
+  if (!(ms >= Date.UTC(2010, 0, 1) && ms <= nowMs + DAY_MS)) return null;
+  return Math.floor(Math.min(ms, nowMs) / 1000);
+}
+
+/** How long ago, for the learner: {en: 'about 2 years ago', zh: '大约 2 年前'}; null when the time is not known. */
+export function agoText(ms, nowMs) {
+  if (ms === null || ms === undefined) return null;
+  const d = Math.floor((nowMs - ms) / DAY_MS);
+  if (d < 1) return { en: 'within the last day', zh: '一天之内' };
+  const [n, en, zh] = d < 14 ? [d, 'day', '天'] : d < 60 ? [Math.round(d / 7), 'week', '周'] : d < 730 ? [Math.round(d / 30.4), 'month', '个月'] : [Math.round(d / 365), 'year', '年'];
+  return { en: `about ${n} ${en}${n === 1 ? '' : 's'} ago`, zh: `大约 ${n} ${zh}前` };
+}
+
 /** Stable sort by key function, ties broken by a deterministic hash of `tieKey`. */
 export function sortBy(arr, keyFn, tieFn = () => 0) {
   return arr

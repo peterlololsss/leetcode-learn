@@ -13,4 +13,4 @@ The leetcode-learn hook handled this command before you saw it. Its note in this
 - **Learn mode is now OFF.** Say so in one sentence and stop tutoring.
 - **No leetcode-learn note at all.** The hook did not run, so learn mode is not on. Say that in one sentence and suggest `/leetcode-learn:doctor`. Do not tutor without it.
 
-Never write solution code for the learner, in learn mode or when it fails to start.
+Never write solution code for the learner: in learn mode, unless a tool's answer says that this rule does not hold; and never when it fails to start.

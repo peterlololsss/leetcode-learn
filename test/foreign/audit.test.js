@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { inSession, commit } from './helpers.js';
+import { inSession, commit, openRetest } from './helpers.js';
 import { HASH_TWO_SUM, DAY } from '../e2e/harness.js';
 import { buildPlan, sessionEmbargo } from '../../dist/lib/planner.js';
 import { trialReport, renderReport } from '../../dist/lib/learnctl/report.js';
@@ -96,13 +96,12 @@ test('a partial idea is priced at its rung; a technique name as a label; unrelat
   } finally { s.cleanup(); }
 });
 
-test('naming the current problem: recorded for practice, contaminated for a re-test', async () => {
+test('naming the current problem: recorded, and nothing more once the learner named it; it contaminates a planned re-test', async () => {
   const s = inSession();
   try {
     const id = await startTwoSum(s);
     s.attach(memoryFile('Yesterday the learner practised Two Sum.'));
-    const said = s.stopHook();
-    assert.match(said.systemMessage, /mentions the open problem/);
+    assert.equal(s.stopHook(), null, 'they opened it by its name');
     assert.ok(s.foreignLeaks(id).some((l) => l.payload.kind === 'item_name'));
     const r = await solveAndClose(s, id);
     assert.notEqual(r.provenance, 'contaminated', 'practice (acquisition) is not spoiled by a name');
@@ -110,8 +109,8 @@ test('naming the current problem: recorded for practice, contaminated for a re-t
 
   const t = inSession();
   try {
-    const id = await startTwoSum(t);
-    t.db.prepare("UPDATE episodes SET mode = 'retrieval' WHERE episode_id = ?").run(id); // a cold re-solve
+    t.begin();
+    const id = await openRetest(t);
     t.attach(memoryFile('Yesterday the learner practised Two Sum.'));
     assert.match(t.stopHook().systemMessage, /re-tested.*contaminated/s);
     const r = await solveAndClose(t, id);
@@ -227,7 +226,7 @@ test('learn start embeds the marker, announces what other extensions already inj
     writeFileSync(transcript, JSON.stringify({ type: 'attachment', uuid: 'a0', timestamp: new Date().toISOString(),
       attachment: { type: 'hook_additional_context', hookName: 'SessionStart', hookEvent: 'SessionStart', content: ['# memory status\nLast session: Contains Duplicate, solved.'] } }) + '\n');
     mkdirSync(path.join(dir, 'home'), { recursive: true });
-    const env = { PATH: process.env.PATH, HOME: path.join(dir, 'home'), CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_PLUGIN_DATA: data,
+    const env = { PATH: process.env.PATH, HOME: path.join(dir, 'home'), USERPROFILE: path.join(dir, 'home'), CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, CLAUDE_PLUGIN_DATA: data,
       LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'claude.json'), LEARNCTL_NOTIFY_DRY: '1', LEARN_JUDGE_CLAUDE: path.join(dir, 'no-claude'),
       CLAUDE_PLUGIN_OPTION_SITE: 'global', CLAUDE_PLUGIN_OPTION_LANGUAGE: 'python3', CLAUDE_PLUGIN_OPTION_PREMIUM: 'false', CLAUDE_PLUGIN_OPTION_SIMULATION: 'true' };
     const out = learnCommand({ session_id: 's1', prompt: '/leetcode-learn:learn', transcript_path: transcript }, env);
@@ -241,7 +240,7 @@ test('learn start embeds the marker, announces what other extensions already inj
     // Claude Code writes our context into the transcript; the Stop hook's scan finds the marker
     writeFileSync(transcript, JSON.stringify({ type: 'attachment', uuid: 'a1', timestamp: new Date().toISOString(),
       attachment: { type: 'hook_additional_context', hookName: 'UserPromptSubmit', hookEvent: 'UserPromptSubmit', content: [ctxText] } }) + '\n', { flag: 'a' });
-    const ctx = makeCtx({ home: data });
+    const ctx = makeCtx({ home: path.join(data, 'simulation') });
     try {
       assert.equal(HOOKS.stop(ctx, { session_id: 's1', transcript_path: transcript }, env), null);
       const st = ctx.db.prepare('SELECT * FROM foreign_scan WHERE session_id = ?').get('s1');

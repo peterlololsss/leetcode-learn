@@ -52,7 +52,7 @@ export function fakeUpstream(calls = [], problem = fakeProblem) {
 
 /**
  * A learner home with the seed catalog, a bound simulation launch and helpers.
- * @param {{audited?: boolean, simulation?: boolean, settings?: object, problem?: (slug: string) => object}} [o]
+ * @param {{audited?: boolean, simulation?: boolean, settings?: object, problem?: (slug: string) => object, upstream?: object, listWaitMs?: object}} [o] upstream: calls that answer in their own way
  */
 export function setup(o = {}) {
   const home = mkdtempSync(path.join(tmpdir(), 'll-e2e-'));
@@ -72,10 +72,11 @@ export function setup(o = {}) {
     appendEvent(ctx.db, ctx, { type: 'settings_changed', actor: 'harness', source: SRC.learnctl, capture: 'observed', payload: { key, value } });
   }
   const calls = [];
-  const upstream = fakeUpstream(calls, o.problem);
-  const tutor = createTutor(ctx, { upstream, extract: o.extract, sleep: async (ms) => { s.slept.push(ms); t += ms; } });
+  const upstream = { ...fakeUpstream(calls, o.problem), ...o.upstream };
+  const newTutor = () => createTutor(ctx, { upstream, extract: o.extract, listWaitMs: o.listWaitMs, sleep: async (ms) => { s.slept.push(ms); t += ms; } });
+  let tutor = newTutor();
   // No real Chrome profile, Chrome window or credential store, unless a test asks for one of its own.
-  const env = { LEARN_LAUNCH_ID: launchId, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, PATH: process.env.PATH, HOME: home, LEARN_BROWSER_RECONNECT: '0', LEARNCTL_NO_KEYCHAIN: '1' };
+  const env = { LEARN_LAUNCH_ID: launchId, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, PATH: process.env.PATH, HOME: home, USERPROFILE: home, LEARN_BROWSER_RECONNECT: '0', LEARNCTL_NO_KEYCHAIN: '1' };
   const transcript = path.join(home, 'transcript.jsonl');
   writeFileSync(transcript, '');
   HOOKS['session-start'](ctx, { session_id: sessionId, source: 'startup', transcript_path: transcript }, env);
@@ -84,11 +85,13 @@ export function setup(o = {}) {
   const s = {
     home, ctx, db: ctx.db, env, sessionId, launchId, calls, transcript, slept: [],
     now: () => t,
+    /** The tutor process ends and another one takes over, in the same session. */
+    restart() { tutor = newTutor(); },
     advance(ms) { t += ms; },
     /** The learner types a message (H2). */
     say(text) {
       appendFileSync(transcript, JSON.stringify({ type: 'user', message: { role: 'user', content: text }, uuid: uuid(), timestamp: new Date(t).toISOString() }) + '\n');
-      return HOOKS['user-prompt-submit'](ctx, { session_id: s.sessionId, prompt: text }, env);
+      return HOOKS['user-prompt-submit'](ctx, { session_id: s.sessionId, prompt: text, transcript_path: transcript }, env);
     },
     /** The assistant says something (transcript), then the Stop hook audits the turn. */
     assistant(text) {
@@ -102,6 +105,8 @@ export function setup(o = {}) {
         const r = HOOKS['pre-tool-use:tutor-attest'](ctx, { session_id: s.sessionId, tool_use_id: 'toolu_' + (++n), tool_name: 'mcp__tutor__' + name, tool_input: args }, env);
         input = r.hookSpecificOutput.updatedInput;
         s.lastDecision = r.hookSpecificOutput.permissionDecision;
+        s.lastBox = r.hookSpecificOutput.permissionDecisionReason;
+        if (s.lastDecision === 'deny') return { ok: false, code: s.events('guard_denied').at(-1).payload.guard, reason: s.lastBox };
       }
       t += 1000;
       return tutor.onCall(name, input);

@@ -8,7 +8,7 @@ export const RUNG_SPECS = Object.freeze({
   0: { content: 'a metacognitive prompt: restate, brute force, where it wastes work, a small example by hand', must_not: ['anything solution-specific'] },
   1: { content: 'which aspect of the problem to examine', must_not: ['the technique name', 'the invariant', 'steps', 'code', 'the optimal complexity'] },
   2: { content: 'the technique and its invariant', must_not: ['steps', 'pseudocode', 'code', 'bounds', 'the state definition'] },
-  3: { content: 'the subgoal skeleton (labels only)', must_not: ['code', 'filled-in conditions'] },
+  3: { content: 'the step outline (labels only)', must_not: ['code', 'filled-in conditions'] },
   4: { content: 'worked examples of different, isomorphic problems; ask the learner to map each step', must_not: ["the target's signature, variables or input/output"] },
   next_step: { content: 'one idea about the step the learner is stuck on, in one or two sentences tied to their example, ending with one thing to try', must_not: ['code', 'a list of steps', 'a second idea', 'an idea this material does not hold'] },
 });
@@ -202,13 +202,13 @@ export function entryScaffold(db, slug, e0, nExamples = 2) {
   const c = node ? node.content : {};
   if (e0 === 3 || nExamples === 0) {
     return { rung: 3, kind: 'subgoal_skeleton', subgoals: c.subgoals || [], must_not: RUNG_SPECS[3].must_not,
-      ...(e0 >= 4 ? { note: 'No curated worked example exists for this technique, so the subgoal skeleton is the scaffold. Do not improvise a worked example.' } : {}) };
+      ...(e0 >= 4 ? { note: 'No curated worked example exists for this technique, so the step outline is the scaffold. Do not improvise a worked example.' } : {}) };
   }
   return {
     rung: 4, kind: 'worked_examples',
     instructions: nExamples >= 2
-      ? 'Present the two worked examples with their subgoal labels, ask what the two have in common, and only then state the principle.'
-      : 'Present the worked example with its subgoal labels, ask which part of this problem plays the role of each subgoal, and only then state the principle.',
+      ? 'Present the two worked examples with their step labels, ask what the two have in common, and only then state the principle.'
+      : 'Present the worked example with its step labels, ask which part of this problem plays the role of each step, and only then state the principle.',
     subgoals: c.subgoals || [], principle: c.invariant || c.summary || null, must_not: RUNG_SPECS[4].must_not,
   };
 }

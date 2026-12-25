@@ -56,7 +56,7 @@ function dpapiFile({ env, run }) {
   const fileFor = (account) => path.join(env.USERPROFILE || os.homedir(), '.leetcode-learn', account + '.dpapi');
   const childEnv = Object.fromEntries(Object.entries(env).filter(([k]) => k.toLowerCase() !== 'psmodulepath'));
   const script = (text, input) => output(run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', text],
-    { env: childEnv, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 15_000, windowsHide: true }));
+    { env: childEnv, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 60_000, windowsHide: true })); // the first PowerShell after a boot is slow
   return {
     problem: () => existsSync(powershell) ? null : 'no_store',
     read(account) {

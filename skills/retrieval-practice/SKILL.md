@@ -29,6 +29,8 @@ Re-testing after a delay is what makes a skill last, and the effort of retrievin
 | Cold re-solve | Writes the solution from scratch within a shorter time box and submits | Strong evidence of retention when independent and on time |
 | Recall (≤ 5 min) | Names the pattern and states the key invariant; no code | Weak: picking a name is closer to recognition than to solving; it only schedules the next re-test |
 
+A re-solve can also be a problem they solved on LeetCode before they used this plugin (`say_first` says so). Do not close it as seen before: that is the point. If they would rather practise it, that is fine: hints and the solution work as always.
+
 After an Accepted re-solve, ask only for the complexity (one sentence). After a failed submission, use the failure-analysis steps of `solve-episode`, with one difference: until a hint of level 2 or more is on record, do not say whether their diagnosis or their reasoning is right. Ask them to test it on the failing case instead.
 
 Relay predicted versus actual plainly. If confidence was high and the result was a failure or needed hints, say so without judgment and note that another re-test comes sooner. Example: "You predicted 85% and needed the level-3 hint. Explaining and solving are different skills; the next re-solve is in two days."
@@ -49,7 +51,7 @@ Relay predicted versus actual plainly. If confidence was high and the result was
 
 | Step | Call |
 |---|---|
-| Start | `start_episode(<planned item id>)` with the id from `session_plan()`; the tutor knows whether it is a cold re-solve or a recall |
+| Start | `start_episode(<planned item id>)` with the id from `session_plan()`; a problem the learner names that is due today opens as a re-solve too (`tutor-session`, "Tutor calls"); the tutor knows whether it is a cold re-solve or a recall |
 | Confidence (and plan, for a re-solve) | `record(episode_id, "plan", <learner's words>, confidence=<0–1>)`; ask for the number once and go on without it if they give none. The confidence may come from the confidence buttons (tutor-session, "Confidence buttons"). |
 | Cold re-solve | `run(episode_id)`, `submit(episode_id)`; after a failure, `record(episode_id, "failure_prediction", <learner's words>)` before resubmitting |
 | After Accepted | `record(episode_id, "self_explanation", <complexity, in the learner's words>)`, then `close_episode(episode_id, "ac")` |
@@ -64,7 +66,7 @@ Relay the `learner_summary` from `close_episode` in the learner's language; neve
 
 | Name | Default |
 |---|---|
-| `time_box.retrieval_factor` | 0.6 of the original time box |
+| `time_box.retrieval_factor` | 0.6 of the original time box; the full one for the first re-solve of an old LeetCode problem |
 | `time_box.recall_min` | 5 |
 | `review.first_interval_days` | 2 after an independent solve; 1 after a level-3+ hint or a reveal |
 | `review.multiplier` / `review.cap_days` / `review.reset_days` | 2.5 / 60 / 2 (growing gaps save time; growing and fixed gaps perform about the same) |
@@ -74,6 +76,6 @@ Relay the `learner_summary` from `close_episode` in the learner's language; neve
 <!-- binding:begin id=review-backing -->
 ## What backs this skill
 
-HARD: the tutor shows the item only behind a planned item id; a plan must be recorded before the attempt; recorded text must match what the learner typed; reviews are scheduled in code; "retained" is computed only from timed, sanitized, independent, judged solves at least 7 days after the learner last saw the item, and hinted solves never count. AUDITED: the `Stop`-hook detector treats any pattern name or solution content in your messages before the attempt as contamination of the re-test.
+HARD: the tutor shows a planned item only behind its id; a plan must be recorded before the attempt; recorded text must match what the learner typed; reviews are scheduled in code; "retained" is computed only from timed, sanitized, independent, judged solves at least 7 days after the learner last saw the item, and hinted solves never count. AUDITED: the `Stop`-hook detector treats any pattern name or solution content in your messages before the attempt as contamination of the re-test.
 The parameter values above are set in the tutor's params file and change only through `learnctl`; editing this skill cannot change them.
 <!-- binding:end -->

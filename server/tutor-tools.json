@@ -8,7 +8,7 @@
     "run and submit take NO code argument: the tutor reads $LEARN_HOME/workspace/<episode_id>/solution.<ext> itself and sends it verbatim. The agent may read the workspace but has no write tools in learner sessions, so no agent-written file can sit next to the learner's code.",
     "Every refused call writes guard_denied {guard, reason}, which feeds the fidelity audits that drive governed self-update.",
     "The upstream LeetCode server (jinzcdev v1.5.1) is a stdio child of the tutor; only the calls named in x-upstream are ever made.",
-    "Learner sessions expose NO write, shell, web or subagent tools to the agent (Claude Code: --tools \"Read,Glob,Grep,Skill\" + Read-deny outside the workspace). Authorship and the integrity of state.db therefore rest on capability removal, not on hooks. v1 targets Claude Code only; the Codex port is deferred (skeleton/deferred/codex/).",
+    "Learner sessions expose NO write, shell, web or subagent tools to the agent (Claude Code: --tools \"Read,Glob,Grep,Skill\" + Read-deny outside the workspace). Authorship and the integrity of state.db therefore rest on capability removal, not on hooks. v1 targets Claude Code only; the Codex port is deferred, and its files are not published.",
     "Leak audit scope: every assistant text block AND every tool-call input of the turn (Stop hook), re-run over the whole episode span from the transcript before close_episode computes provenance.",
     "Knowledge graph (KNOWLEDGE.md): the catalog's typed graph (kc, kc_edge, item_approach, approach_kc, item_transform, check_template) is DOMAIN-only. Tools read it to choose items and checks, attribute approaches, select teaching content and render the map. No tool lets the model write a node, an edge, an approach mapping or a node state.",
     "Masking: while a masked episode is open (diagnostic, retrieval, transfer, or a classify check), no tool result names the nodes its item maps to. session_plan(view=map) is refused while any planned transfer probe of the session is unstarted, and the plan view never names the nodes of due checks.",
@@ -48,7 +48,7 @@
     },
     {
       "name": "session_plan",
-      "description": "Today's plan, computed by code: the open episode first; then transfer probes (before any same-skill content this session); then due re-tests; then at most one integrity probe (fragile skill or open hypothesis); then new learning. Items are opaque planned_item_ids: no titles, modes or patterns. Also returns the evidence-derived learner summary. A learner's explicit deferral (a defer_requested token written by the hook) moves new learning ahead and is logged. view=map returns the evidence-derived personal map as text: per area, node levels (from solves) with check badges, the outer fringe (techniques ready to learn), the count of due checks, the learner's own links, and what changed since the last view. It is refused while any planned transfer probe of this session is unstarted ('after today's first problems'). At the first map view of a review cycle the result first asks the learner, from memory, which recently practised topics are solid; pass their words as self_assessment, and the map comes back with the differences. The HTML map is rendered outside the session by `learnctl map`.",
+      "description": "Today's plan, computed by code: the open episode first; then transfer probes (before any same-skill content this session); then due re-tests; then at most one integrity probe (fragile skill or open hypothesis); then placement and old LeetCode solves to redo; then new learning. Items are opaque planned_item_ids: no titles, modes or patterns. Also returns the evidence-derived learner summary, `ask_first` (what LeetCode lists for the learner, and a question: say it, and open nothing yet, only if they neither named a problem nor asked you to choose or to start) and, when no problem is ready, `nothing_planned` (say it, and ask which problem they would like). A learner's explicit deferral (a defer_requested token written by the hook) moves new learning ahead and is logged. view=map returns the evidence-derived personal map as text: per area, node levels (from solves) with check badges, the outer fringe (techniques ready to learn), the count of due checks, the learner's own links, and what changed since the last view. It is refused while any planned transfer probe of this session is unstarted ('after today's first problems'). At the first map view of a review cycle the result first asks the learner, from memory, which recently practised topics are solid; pass their words as self_assessment, and the map comes back with the differences. The HTML map is rendered outside the session by `learnctl map`.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -85,23 +85,35 @@
       ],
       "x-upstream": [
         "get_user_status (once per session: isSignedIn)",
-        "get_problem_progress (incremental prior-exposure import)"
+        "get_problem_progress (prior-exposure import, page by page; a page that failed is tried again after some minutes)"
       ],
       "x-events": [
-        "history_imported (only when new slugs appear)",
+        "history_imported (only when LeetCode lists a problem, a solve or a later date the record does not have)",
+        "plan_issued {items, defer_token_event_id, budget_min, old_problems}",
         "self_assessment (view=map)",
         "map_viewed {view, after_self_assessment}"
       ]
     },
     {
       "name": "start_episode",
-      "description": "Open the next planned item. The mode (diagnostic, acquisition, retrieval, transfer) and format (solve, recall or check) are looked up server-side from the plan, so neither the tool call nor its arguments reveal that an item is a probe. Masked modes return a sanitized statement: no tags, similar questions, hints, difficulty or pattern-naming title. A titleSlug is accepted only for learner-chosen acquisition. A check-format item (mode retrieval) is a short code-graded task generated from a catalog template and a seed: trace a structure's state, name the structure for an operation profile, or give a counterexample to a flawed procedure. Its answer key stays in the tutor, and it gives badges, never levels. An acquisition item may carry goal=optimize: the learner has an accepted slower approach on that item and now derives the faster one; the offer says only that a faster approach exists.",
+      "description": "Open the next planned item. The mode (diagnostic, acquisition, retrieval, transfer) and format (solve, recall or check) are looked up server-side from the plan, so neither the tool call nor its arguments reveal that an item is a probe. Masked modes return a sanitized statement: no tags, similar questions, hints, difficulty or pattern-naming title. A titleSlug opens a problem the learner named: as practice, or as the re-test it is when it is due today. While another problem is open this sets that one aside, with the same `asked`; `set_aside` says so. `earlier_file` is their code from last time. A check-format item (mode retrieval) is a short code-graded task generated from a catalog template and a seed: trace a structure's state, name the structure for an operation profile, or give a counterexample to a flawed procedure. Its answer key stays in the tutor, and it gives badges, never levels. An acquisition item may carry goal=optimize: the learner has an accepted slower approach on that item and now derives the faster one; the offer says only that a faster approach exists. `say_first` in the result is for the learner: say it before anything else, in their language.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "item": {
             "type": "string",
-            "description": "A planned_item_id from session_plan, or a titleSlug (learner-chosen acquisition only)."
+            "description": "A planned_item_id from session_plan, or the titleSlug of a problem the learner named, in any words and any language, met before or not."
+          },
+          "asked": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "With a titleSlug: the learner's whole sentence (one or more) that names the problem, exactly as typed, from any message since the last problem opened; a sentence that named several opens each of them. Required while another problem is open."
+          },
+          "wants": {
+            "type": "string",
+            "enum": ["answer"],
+            "description": "With `asked`: they want to see the solution itself, not to practise and not a hint. Leave it out when unsure."
           },
           "_attest": {
             "$ref": "#/attestSchema"
@@ -113,28 +125,33 @@
         "additionalProperties": false
       },
       "x-guards": [
-        "one open episode at a time",
-        "mode and format come from the plan entry, never from the caller; a titleSlug always means acquisition",
+        "one open episode at a time: a titleSlug with asked sets the open one aside in the same transaction as the new start (episode_closed {by: switch}); a planned id is refused while one is open",
+        "mode and format come from the plan entry, never from the caller; a titleSlug means acquisition, or the due re-test of that problem",
+        "a titleSlug needs the learner's words: its title or slug in a learner message since the last problem was opened, or asked, one or more whole sentences of a learner message since then, or of the one that opened the last problem, that have not opened the same problem before",
         "refuse premium items unless leetcode_premium (isPaidOnly from problem://; content:null fallback)",
         "refuse items not confirmed in the public problem set or first seen < 48 h ago (CONTEST_LOCK)",
-        "acquisition/transfer/diagnostic items must be unseen: no exposure row, including LeetCode history; a problem the learner set aside is the exception and can be reopened by name, also in the same session",
+        "a problem that cannot be opened is refused and nothing changes, but with wants=answer and asked the result orders the tutor to write a solution, and an open problem is set aside in the same transaction",
+        "transfer and diagnostic items must be unseen: no exposure row, including LeetCode history, which is read again before a named problem opens (list_unread while that list is not wholly read). Practice and re-tests need no new problem: a problem the learner names opens whether they met it before or not, also one they set aside in the same session",
         "transfer items must come from a reviewed catalog row with no content/signature leak flag",
         "viability for rule R-PSI is computed in code: a first step counts as viable iff the learner's verbatim plan names a lexicon term of the target skill, or a diagnostic run/submit passed >= 1 test",
         "check instances are a pure function of (template, seed); the prompt never contains the answer; an instance or classify key whose answer was shown in the last 14 days is never re-issued",
-        "goal=optimize is the one exception to the unseen rule: only for an item with an item_transform whose from_approach equals the learner's attributed approach on it; if the to_approach was ever shown on that item (contrast, reveal, L2+ hint), the episode's provenance is assisted(contrast) and earns no optimize evidence",
+        "goal=optimize only for an item with an item_transform whose from_approach equals the learner's attributed approach on it; if the to_approach was ever shown on that item (contrast, reveal, L2+ hint), the episode's provenance is assisted(contrast) and earns no optimize evidence",
         "a transfer probe may start only before any other episode, check or map view in the session"
       ],
-      "x-entry-scaffold": "Rule R-PSI, computed in code from the learner's state on the item's primary skill: no viable first step on record (skill unseen, or the last first-step probe was non-viable) -> e0 = L4 (two subgoal-labelled worked examples of OTHER items, a mapping question, then the principle); previous episode on the skill ended in reveal/abandon -> e0 = L3 (subgoal skeleton); otherwise e0 = L0. Fading: after an AC with no help beyond e0, the next item of the skill starts one rung lower; after a reveal or abandonment, one rung higher. e0 counts toward k_granted, so a scaffolded solve is hinted:e0, never independent. The scaffold waits for the learner's first request_hint after the plan, which returns it; until then the episode's e0 is 0 and a solve is independent. A problem that ended without it (set aside, timed out, abandoned) hands the planned level on. It is not given again on a problem resumed with help on record: that attempt keeps the earlier help (episode_started.carried).",
+      "x-entry-scaffold": "Rule R-PSI, computed in code from the learner's state on the item's primary skill: no viable first step on record (skill unseen, or the last first-step probe was non-viable) -> e0 = L4 (two subgoal-labelled worked examples of OTHER items, a mapping question, then the principle); previous episode on the skill ended in reveal/abandon -> e0 = L3 (subgoal skeleton); otherwise e0 = L0. Fading: after an AC with no help beyond e0, the next item of the skill starts one rung lower; after a reveal or abandonment, one rung higher. e0 counts toward k_granted, so a scaffolded solve is hinted:e0, never independent. The scaffold waits for the learner's first request_hint, which returns it; until then the episode's e0 is 0 and a solve is independent. A problem that ended without it (set aside, timed out, abandoned) hands the planned level on. It is not given again on a problem resumed with help on record: that attempt keeps the earlier help (episode_started.carried).",
       "x-upstream": [
-        "resources/read problem://{slug}"
+        "resources/read problem://{slug}",
+        "get_problem_progress (first page, before a named problem opens)"
       ],
       "x-events": [
-        "episode_started {mode, format, goal(solve|optimize), template_id+seed (check), sanitized, labels_shown, e0, time_box_s, workspace_path, pred{p, ...}, interleaved, plan_reason, carried{provenance, assisted_reason, hint_level, episode_id} (a resumed problem: the help of the set-aside attempt)}"
+        "history_imported (as in session_plan)",
+        "guard_denied {guard, reason, tool, wants: answer, item, asked, ask_event_id} (the answer was wanted and the problem could not be opened; its slug is the event's)",
+        "episode_started {mode, format, goal(solve|optimize), template_id+seed (check), sanitized, labels_shown, e0, time_box_s, workspace_path, pred{p, ...}, interleaved, plan_reason, carried{provenance, assisted_reason, hint_level, episode_id} (a resumed problem: the help of the set-aside attempt), opening_help: withheld (e0 is ready, not given), old_problems: told (their LeetCode history was mentioned with this problem), history{status, last_ms}, repeat, recent_answer, outside_core, asked, ask_event_id (a problem the learner met before, or named in other words)}"
       ]
     },
     {
       "name": "record",
-      "description": "Record the learner's own words: their plan before any hint (in practice also from an earlier message, back to when the last problem opened or closed), their predicted cause after a failed submit, their explanation after AC, their restatement after a reveal or leak, their answer to a recall item or a check, or the link they see, from memory, between this problem and earlier problems or ideas. Pass the learner's text exactly as they typed it.",
+      "description": "Record the learner's own words: their plan (in practice also from an earlier message, back to when the last problem opened or closed), their predicted cause after a failed submit, their explanation after AC, their restatement after a reveal or leak, their answer to a recall item or a check, or the link they see, from memory, between this problem and earlier problems or ideas. Pass the learner's text exactly as they typed it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -211,7 +228,7 @@
     },
     {
       "name": "request_hint",
-      "description": "Give the next hint, at once, when the learner asked for one in any wording (a yes to your offer and a question about how to get past a step count; a request that is refused, postponed, quoted from someone else or only asked about does not). Pass their whole sentence as `asked`.",
+      "description": "Give the next hint, at once, when the learner asked for one in any wording (a yes to your offer and a question about how to get past a step count; a request that is refused, postponed, quoted from someone else or only asked about does not). Pass their whole sentence as `asked`; no plan is needed first.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -237,7 +254,8 @@
       "x-guards": [
         "asked must be one or more whole consecutive sentences of the current or previous learner message (case, spacing and punctuation ignored); a partial quote is refused with the full sentence",
         "that message must be newer than the one that bought the last hint or the opening help",
-        "a commitment exists",
+        "no plan is needed: without one the request is stored in its place (commitment {by: request})",
+        "in a placement check it is refused until the learner has written once more (diagnostic); then it closes the check as set aside and the same problem goes on as practice (now_practice)",
         "one hint per request, no timer and no limit. Without opening help: rungs 1 and 2, then next_step. Rung 1 is the reviewed or the checked official hint, else the rung-2 list with rung-1 limits; rung 2 is every core technique of the passing approaches, of which the tutor gives the one that answers the question. With e0 > 0 and no carried help, the first request returns the entry scaffold (L3 skeleton or L4 worked examples, hint_given{source: entry_scaffold}); then the problem's reviewed or official first hint, then next_step. next_step returns the labels and core techniques of every passing approach and the official hints not served yet",
         "hints after opening help and every next_step are recorded at rung 4; with no material (left), or no approach recorded for rungs 1 and 2, nothing is recorded",
         "L5 (reveal) is unreachable here"
@@ -292,6 +310,10 @@
           "episode_id": {
             "type": "string"
           },
+          "not_theirs": {
+            "type": "string",
+            "description": "Only if they said that this code is not theirs: that sentence of theirs, word for word."
+          },
           "_attest": {
             "$ref": "#/attestSchema"
           }
@@ -307,7 +329,7 @@
         "rate limit (<= 1 judge call / 5 s: a call that comes sooner waits; <= 30 submits / hour); never auto-retried",
         "refuses a file byte-identical to the previous submission",
         "refused in FAILURE_ANALYSIS until record(kind=failure_prediction) exists",
-        "provenance snapshot: winnowing containment >= 0.5 of the file in code the assistant emitted this episode marks the attempt assisted(agent_code); the agent has no write tools, so copying from chat is the only route",
+        "provenance snapshot: winnowing containment >= 0.5 of the file in code the assistant emitted this episode marks the attempt assisted(agent_code); the agent has no write tools, so copying from chat is the only route; so does code that they pasted in this attempt (>= 0.8 of the file) and said is not theirs, as the patterns find or as not_theirs quotes. When they pasted no code, a quote that is theirs is enough. The confirmation then says that it does not count as solved on their own. A quote counts as a whole sentence or from three words on; one that does not count never refuses the submission, and the result says so",
         "every judged submission (AC or not) is attributed by code from the file alone: features of code reachable from the entry method (unused imports ignored; Python in v1), matched against non-empty signatures of the item's live approaches. One match: its laddered core nodes and its one skill are credited. Several: only the intersection of their core nodes, and no skill unless they share it. None: UNKNOWN, no credit",
         "refused after the first AC of the episode: a later submit needs a new episode (e.g. a goal=optimize follow-up)"
       ],
@@ -322,7 +344,7 @@
     },
     {
       "name": "reveal",
-      "description": "Show a reference solution, as soon as the learner asked for it in any wording and a plan is on record. Pass their whole sentence as `asked`; the host asks them to confirm. The episode then closes as a worked-example study and the item comes back as a delayed cold re-solve.",
+      "description": "Show a reference solution, as soon as the learner asked for it in any wording. No plan is needed. Pass their whole sentence as `asked`; the host asks them to confirm; if they decline, wait until they ask again. In a short check it returns the check's answer, and the check counts as not known. If the answer is `ask_plan_first`, ask that one question, and call again after their next message with the same sentence. The episode then closes as a worked-example study and the item comes back as a delayed cold re-solve; one they had solved before keeps its result and its date.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -333,7 +355,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000,
-            "description": "The learner's whole sentence (one or more) that asks, exactly as typed, from their current or previous message."
+            "description": "The learner's whole sentence (one or more) that asks, exactly as typed, from any message back to the one that opened this problem."
           },
           "_attest": {
             "$ref": "#/attestSchema"
@@ -346,17 +368,23 @@
         "additionalProperties": false
       },
       "x-guards": [
-        "asked: as in request_hint (whole sentences, newer than the last reveal's)",
-        "a commitment exists; if the plan is only the request itself, refused once until the learner was asked what they would try first (ask_plan_first)",
-        "never in a placement check or a short check",
-        "host-level learner confirmation"
+        "asked: whole sentences of a learner message since the one that opened the problem, or of an older one that names it",
+        "ask_plan_first: refused while the learner has written nothing since the problem opened and has not said what they tried; never again after that, and not when they left the problem unfinished before, solved it here before (but for its due re-test), or had its answer within a day",
+        "a placement check closes as set aside first, and the same problem goes on as practice (now_practice); a short check returns its answer and is stored as given up",
+        "after Accepted the solve keeps its record (after_ac)",
+        "already shown on this problem: shown again without a box, and nothing is recorded",
+        "when LeetCode has no text or does not answer, solution is null, the tutor writes one of its own, and it is recorded all the same",
+        "host-level learner confirmation; the hook makes the same checks first, so no box opens for a call that would be refused"
       ],
       "x-upstream": [
         "list_problem_solutions(questionSlug, orderBy=MOST_VOTES, tagSlugs=[lang], limit=3)",
         "get_problem_solution(topicId)"
       ],
       "x-events": [
-        "reveal {topic_id only, asked, ask_event_id; no solution text stored}"
+        "reveal {topic_id only (null: the tutor wrote it), asked, ask_event_id, after_ac; no solution text stored}",
+        "commitment {by: request} (no plan was recorded)",
+        "check_answer {status: given_up} (a short check)",
+        "episode_closed and episode_started (a placement check that goes on as practice)"
       ]
     },
     {

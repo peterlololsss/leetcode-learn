@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { assessUnit, entryUnits, isOwnText, readTranscript, TRUSTED_ATTACHMENTS, sourceLabel } from '../../dist/lib/foreign.js';
+import { assessUnit, entryUnits, isOwnText, readTranscript, sourceLabel } from '../../dist/lib/foreign.js';
+import { TRUSTED_ATTACHMENTS } from '../../dist/lib/sources.js';
 
 const NONCE = 'llaudit-0123456789abcdef01234567';
 const cx = () => ({ toolUses: {}, nonce: NONCE, pluginRoot: '/opt/plugins/leetcode-learn', workspace: '/home/learner/.ll/workspace' });
@@ -58,12 +59,13 @@ test('instruction files, other MCP servers and other hooks are foreign; our own 
   assert.equal(foreign(att({ type: 'hook_system_message', content: 'Free trial ends soon', hookName: 'SessionStart:startup', hookEvent: 'SessionStart' })).length, 1);
 });
 
-test('unknown attachment and entry types are foreign; fixed Claude Code entries and bookkeeping are trusted', () => {
+test('unknown attachments and lines of the conversation are foreign; fixed Claude Code entries and bookkeeping are trusted', () => {
   const unknown = foreign(att({ type: 'brand_new_context_type', body: 'Some injected text from somewhere' }));
   assert.equal(unknown.length, 1);
   assert.deepEqual(unknown[0].origin, { kind: 'attachment', type: 'brand_new_context_type' });
   const entry = foreign({ type: 'injected-context', uuid: 'u2', content: 'More injected text' });
   assert.deepEqual(entry[0].origin, { kind: 'entry', type: 'injected-context' });
+  assert.deepEqual(foreign({ type: 'injected-context', content: 'More injected text' }), [], 'without uuid it is bookkeeping');
   assert.equal(foreign({ type: 'system', subtype: 'new_notice', content: 'text' })[0].origin.subtype, 'new_notice');
   const bad = entryUnits({ e: null, raw: '{not json' }, cx());
   assert.equal(bad[0].trusted, false);

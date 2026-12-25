@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
+import { simulationOn, ownPluginData } from './inSession.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -29,11 +30,23 @@ export const MOCK_UPSTREAM = path.join(PLUGIN_ROOT, 'test', 'mock', 'leetcode-mo
 
 /**
  * The learner home: $LEARN_HOME when set; else, inside an installed plugin's processes (hooks, the tutor,
- * and learnctl run by the plugin's skills), the plugin's persistent data directory ($CLAUDE_PLUGIN_DATA);
- * else ~/.leetcode-learn.
+ * and learnctl run by the plugin's skills), the plugin's persistent data directory ($CLAUDE_PLUGIN_DATA,
+ * unless it is another plugin's); else ~/.leetcode-learn. Outside $LEARN_HOME a simulation has a home of its own in the `simulation` folder of that one:
+ * its judge accepts everything, so nothing from it may reach the real record.
  */
-export function learnHome(env = process.env) {
-  return path.resolve(env.LEARN_HOME || env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), '.leetcode-learn'));
+export function learnHome(env = process.env, { simulation = simulationOn(env) } = {}) {
+  if (env.LEARN_HOME) return path.resolve(env.LEARN_HOME);
+  const home = path.resolve(ownPluginData(env) || path.join(os.homedir(), '.leetcode-learn'));
+  return simulation ? path.join(home, 'simulation') : home;
+}
+
+/** Every home that a session with this environment may use: $LEARN_HOME alone, else the real one and the simulation's. */
+export const learnHomes = (env = process.env) => [...new Set([false, true].map((simulation) => learnHome(env, { simulation })))];
+
+/** The real home beside a simulation's own home, or null when `home` is not one. */
+export function realHomeOf(home, env = process.env) {
+  const [real, sim] = learnHomes({ ...env, LEARN_HOME: '' });
+  return path.resolve(home) === sim ? real : null;
 }
 
 /** Every path under $LEARN_HOME. */

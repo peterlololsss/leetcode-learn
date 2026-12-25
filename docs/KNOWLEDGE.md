@@ -1,13 +1,13 @@
 # leetcode-learn — the knowledge base and the learner's personal map
 
-This is a design extension of [DESIGN.md](DESIGN.md), written after the decision to build for **Claude Code first** (§11). It was revised after an adversarial review, research/10: 5 critical, 16 major and 11 minor findings, all addressed (§15).
+This is a design extension of [DESIGN.md](DESIGN.md), written after the decision to build for **Claude Code first** (§11). It was revised after an adversarial review: 5 critical, 16 major and 11 minor findings, all addressed (§15).
 
 **Evidence:**
-- research/08: prior art on knowledge structures (KST/ALEKS, competence-based KST, KLI, Math Academy, open learner models, curricula, LLM-built graphs).
-- research/09: which learning activities fit which kind of knowledge, with verdicts for adults practising algorithms.
+- prior art on knowledge structures (KST/ALEKS, competence-based KST, KLI, Math Academy, open learner models, curricula, LLM-built graphs): working paper 08, not published;
+- which learning activities fit which kind of knowledge, with verdicts for adults practising algorithms: working paper 09, not published.
 
 **Concrete files:**
-- the catalog spec and seed in [skeleton/leetcode-learn/catalog/](../catalog/README.md);
+- the catalog spec and seed in [catalog/](../catalog/README.md);
 - the knowledge-graph tables and views in [schema.sql](../server/schema.sql);
 - the [tutor tools](../server/tutor-tools.json);
 - the [check-episode skill](../skills/check-episode/SKILL.md).
@@ -21,9 +21,9 @@ This is a design extension of [DESIGN.md](DESIGN.md), written after the decision
 **The answer:** a better design exists. It keeps the part of the idea that has evidence behind it, and it is smaller than a full graph-driven tutor.
 
 1. **Don't port LearnHarness's graph.**
-   - Its nodes are propositions that an LLM extracts from the tutor's own prose. By its own docs, the graph records "not learner understanding levels" (06 §1.2).
+   - Its nodes are propositions that an LLM extracts from the tutor's own prose. By its own docs, the graph records "not learner understanding levels".
    - For LeetCode it would record what the tutor *said*, not what the learner *can do*, and a wrong explanation would become a graph fact.
-2. **Keep apart four things that a "knowledge graph" usually mixes together.** This is what every well-evidenced adaptive system does (08 §9).
+2. **Keep apart four things that a "knowledge graph" usually mixes together.** This is what every well-evidenced adaptive system does.
    - **Domain graph** (shared, curated, versioned, audited). Typed nodes of eight kinds of knowledge, linked by typed edges (§2–3).
    - **Items with alternative approaches.** Each problem lists its valid approaches and the nodes each exercises (a competence-based KST skill function). **Code** attributes every judged submission to the approach the *file* shows. The learner's or the model's words play no part.
    - **Evidence.**
@@ -33,7 +33,7 @@ This is a design extension of [DESIGN.md](DESIGN.md), written after the decision
 3. **"The learner builds their own graph" survives, in the form that has evidence: links stated closed-book.**
    - One week later, retrieval practice beat concept mapping with the text in view by d = 1.50 (N = 80) and d = 1.07 (N = 120) (Karpicke & Blunt 2011).
    - A concept map built from memory was no better than plain recall (Blunt & Karpicke 2014).
-   - So the learning comes from the retrieval; the map is the receipt (09 §2.1).
+   - So the learning comes from the retrieval; the map is the receipt.
 4. **Structure chooses; evidence decides, and in v1 structure chooses very little.**
    - The only edges any code reads to plan are hard prerequisites between skills and techniques. Those are the 12 curriculum-sourced skill edges; model-proposed edges stay inert until a review covers them.
    - Encompassing credit, placement inference and contrast scheduling are **cut from v1** (§12): none had evidence or a test that could decide them.
@@ -41,10 +41,10 @@ This is a design extension of [DESIGN.md](DESIGN.md), written after the decision
    - Open-learner-model studies mostly report effects on perception and engagement. The learning gain that does exist came with self-assessment *before* the model was shown (Long & Aleven 2013, N = 122).
    - So the map review asks the learner first, then shows the differences.
    - The map is never shown before the session's transfer probes, and its display is tested within arm C (§10).
-6. **Claude Code first.** v1 ships on Claude Code only. The Codex files are in skeleton/deferred/codex/ (§11).
+6. **Claude Code first.** v1 ships on Claude Code only. The Codex files are not published (§11).
 
 **What changes in numbers (constraint 3):**
-- **Tools:** 9 → 9. The interface did grow:
+- **Tools:** 9 → 9 (a tenth, `auth_refresh`, came later with sign-in recovery). The interface did grow:
   - `session_plan(view, self_assessment)`;
   - `record` kinds `link`, `check_answer`, `check_dispute`;
   - `close_episode` reasons `answered`, `parked`, `seen_before`, `no_first_step`.
@@ -58,7 +58,7 @@ This is a design extension of [DESIGN.md](DESIGN.md), written after the decision
 
 ## 1. Why not "LearnHarness for LeetCode"
 
-| | LearnHarness graph (06 §1.2) | This design |
+| | LearnHarness graph | This design |
 |---|---|---|
 | A node is | a proposition extracted by an LLM from teacher prose | a curated knowledge component of one of eight kinds, with teaching content and allowed evidence forms |
 | An edge is | a jointly entailing "reasoning chain" | one of six typed relations. In v1 only hard `requires` is read to plan. Every other edge is teaching content or map layout |
@@ -78,22 +78,22 @@ This is a design extension of [DESIGN.md](DESIGN.md), written after the decision
 - avoiding implementation traps;
 - habits such as testing edge cases before submitting.
 
-KLI's central claim is that the *kind* of knowledge should pick the activity (Koedinger, Corbett & Perfetti 2012; 08 §3.1). The last column says what v1 actually does with each kind. **Laddered** means the kind can hold a level, from attributed solves. **Content** means the kind provides teaching text and map grouping, with no level in v1.
+KLI's central claim is that the *kind* of knowledge should pick the activity (Koedinger, Corbett & Perfetti 2012). The last column says what v1 actually does with each kind. **Laddered** means the kind can hold a level, from attributed solves. **Content** means the kind provides teaching text and map grouping, with no level in v1.
 
-| Kind (prefix) | What it is | Examples | Activities that fit (verdicts from 09) | v1 |
+| Kind (prefix) | What it is | Examples | Activities that fit (with our verdict on the evidence) | v1 |
 |---|---|---|---|---|
 | **Technique** (`tech.*`, under the 25 skills) | a procedure with an invariant and preconditions | variable-size window; BFS for unweighted shortest paths; 0/1 knapsack | subgoal-labelled worked examples at entry (KEEP-WEAK; novices); timed practice; interleaved unlabeled practice (KEEP) | laddered; trace and counterexample checks |
 | **Data structure** (`ds.*`) | contract, invariant, cost model, library mapping | binary heap: push/pop O(log n), heapify O(n), Python `heapq` is a min-heap; union-find; ordered map | predict-the-state tracing (KEEP-WEAK); responding to a visualization, never passive viewing (passive viewing: DROP) | laddered; trace and operation-profile checks |
-| **Optimization move** (`xf.*`) | a slower approach → a faster one, licensed by a trigger, with a gain and a failure condition | nested scan → sliding window (trigger: validity monotone in window size; fails with negative numbers); memo → tabulation → rolling array; full sort → heap of size k | side-by-side comparison of the learner's slow and fast solutions (KEEP-WEAK; Rittle-Johnson & Star 2007; Alfieri et al. 2013, d = .50, in 02); optimize follow-ups | laddered (from code-attributed moves); counterexample checks on its failure condition |
+| **Optimization move** (`xf.*`) | a slower approach → a faster one, licensed by a trigger, with a gain and a failure condition | nested scan → sliding window (trigger: validity monotone in window size; fails with negative numbers); memo → tabulation → rolling array; full sort → heap of size k | side-by-side comparison of the learner's slow and fast solutions (KEEP-WEAK; Rittle-Johnson & Star 2007; Alfieri et al. 2013, d = .50); optimize follow-ups | laddered (from code-attributed moves); counterexample checks on its failure condition |
 | **Modelling** (`mod.*`) | a move that turns a statement into a known structure | grid as graph; dependencies → DAG; monotone predicate → search the answer; DP state design | interleaved unlabeled practice (KEEP); deep-structure sorting (KEEP-WEAK) | content: its practice *is* the unlabeled transfer probe of the technique it leads to |
-| **Analysis** (`an.*`) | complexity and correctness reasoning | amortized O(1) append; exchange argument; n ≤ 10⁵ ⇒ about O(n log n) | self-explanation (02); constructing counterexamples | content: asked in consolidation; not evidence |
+| **Analysis** (`an.*`) | complexity and correctness reasoning | amortized O(1) append; exchange argument; n ≤ 10⁵ ⇒ about O(n log n) | self-explanation; constructing counterexamples | content: asked in consolidation; not evidence |
 | **Implementation** (`impl.*`) | idioms and pitfalls | binary-search boundaries; mark visited on enqueue; overflow-safe mid | refute and explain a diagnosed pitfall (KEEP-WEAK) | content: drives failure-analysis feedback |
 | **Math** (`math.*`) | tools | gcd, fast power mod p, sieve, nCr, XOR identities | as techniques | content |
 | **Habit** (`proc.*`, kind `process`) | problem-solving behaviour | brute force first; check complexity against the constraints before coding; test edge cases before the first submit | explicit problem-solving stages (KEEP-WEAK; Loksa et al. 2016) | content |
 
 The seed already declares evidence forms for the five content kinds, e.g. cost checks for analysis. **v1 ignores them.** Each can be activated later, but only behind a pre-registered validity test (§10).
 
-**Misconceptions** are attached to the node they distort, as `misconceptions[]` with a `shows_as` failure class. They feed failure-analysis feedback. They are not a parallel graph, because bug-specific remediation has only weak evidence over reteaching (09 §2.12).
+**Misconceptions** are attached to the node they distort, as `misconceptions[]` with a `shows_as` failure class. They feed failure-analysis feedback. They are not a parallel graph, because bug-specific remediation has only weak evidence over reteaching.
 
 ---
 
@@ -128,7 +128,7 @@ Every event carries the catalog hash, and a new catalog version triggers a full 
 
 ### 3.2 Nodes
 
-The hierarchy is: **areas** (display clusters) → **the 25 skills of research/03** (the units of the headline ladder, so the evaluation instruments stay valid) → **technique leaves**. The other kinds hang off areas or skills.
+The hierarchy is: **areas** (display clusters) → **the 25 skills of [DESIGN.md](DESIGN.md) §3.5** (the units of the headline ladder, so the evaluation instruments stay valid) → **technique leaves**. The other kinds hang off areas or skills.
 
 Every node has:
 - a kind;
@@ -186,31 +186,31 @@ Each node holds vetted teaching content that the skills render:
 - misconceptions with the failure class each produces;
 - for data structures: operations with costs, and library idioms in Python, Java and C++;
 - for optimization moves: trigger, gain and failure condition;
-- for techniques, curated worked examples: another problem solved with the technique, with the subgoal labels in its code, and the items it must never be shown for. The seed has 32, on the 15 practice techniques of the trial core (`catalog/cores/`), which also carries a rung-1 hint for each of its items.
+- for techniques, curated worked examples: another problem solved with the technique, with the subgoal labels in its code, and the items it must never be shown for. The seed has 50, on the 16 techniques of the trial core (`catalog/cores/`), which also carries a rung-1 hint for each of its items.
 
 The model explains *from* this content instead of improvising. That removes LearnHarness's failure mode (a wrong explanation becoming knowledge) at the source. Arm B gets the same files.
 
 ### 3.6 The seed
 
-A model-drafted seed is in [skeleton/leetcode-learn/catalog/](../catalog/README.md). It passes `validate_catalog.py` (rules R1–R20) with **0 errors**.
+A model-drafted seed is in [catalog/](../catalog/README.md). It passes `validate_catalog.py` (rules R1–R20) with **0 errors**.
 
 | | Seed |
 |---|---|
 | Nodes | **207**: 12 areas, 25 skills, 75 techniques, 20 data structures, 28 optimization moves, 12 modelling, 10 analysis, 12 implementation, 8 math, 5 habits (3 out of scope). 152 carry leak terms |
 | Edges | **311**. **Live decision edges: 12** (the skill-level `requires`). 299 model-proposed edges are inert until a review covers them |
-| Items | **186**: 29 Easy, 125 Medium, 32 Hard. 130 general, 51 transfer reserve, 5 worked examples (one reserve moved to the worked-example pool for the trial core). 93 with ≥ 2 passing approaches; 46 with a slower approach that fails (the source of `optimize` evidence); 27 with technique-naming titles, kept out of transfer. 138 slugs found through LeetCode's API; the other 48 match real problems on manual review |
-| Approaches | 359 approaches with 542 node rows. 293 credit a skill. Only the reviewed core's items (44) are live outside simulation |
+| Items | **194**: 32 Easy, 130 Medium, 32 Hard. 136 general, 54 transfer reserve, 4 worked examples. 113 with ≥ 2 passing approaches; 51 with a slower approach that fails (the source of `optimize` evidence); 27 with technique-naming titles, kept out of transfer. 152 slugs found through LeetCode's API; the other 42 match real problems on manual review |
+| Approaches | 435 approaches with 655 node rows. 349 credit a skill. Only the reviewed core's items (44) are live outside simulation |
 | Check templates | **20**. Active in v1: 9 trace, 1 operation-profile classify, 4 counterexample. The 6 cost templates are kept for later |
 
 **Warnings left for review:**
-- **28 passing approaches have no signature**, so code can't attribute them (R15); a submission using one credits nothing.
-- **21 signature pairs are nested with different cores**; these under-credit.
+- **23 passing approaches have no signature**, so code can't attribute them (R15); a submission using one credits nothing.
+- **24 signature pairs are nested with different cores**; these under-credit.
 - **Coverage gaps:**
   - `topological-sort` and `weighted-graph` have fewer than 4 items whose every passing approach credits them;
-  - `design`, `hashing` and `weighted-graph` have fewer than 2 transfer-reserve items;
-  - the out-of-scope segment tree is in one item.
+  - `design`, `hashing`, `sliding-window` and `weighted-graph` have fewer than 2 transfer-reserve items by the validator's count (rule R11);
+  - the out-of-scope segment tree and the string-builder move are in one item each.
 
-**Loaded into the schema** with foreign keys enforced (a prototype of `learnctl catalog build`):
+**Loaded into the schema** with foreign keys enforced (`learnctl catalog build`):
 - `skill_intro_order` derives its 12 rows from `kc_edge`;
 - a check episode stores with no slug, and a solve episode without one is rejected;
 - **the empty-learner fringe is 45 techniques**. Every technique of the 11 skills that have a curricular prerequisite starts blocked.
@@ -230,7 +230,7 @@ A model-drafted seed is in [skeleton/leetcode-learn/catalog/](../catalog/README.
 
 ### 3.7 Sources and licensing
 
-Curricula are used for **ordering and coverage audits only**: NeetCode, USACO Guide, CSES, CP-Algorithms, 代码随想录, labuladong and the ACM/IEEE CS2023 Algorithmic Foundations area (08 §6). No text is copied:
+Curricula are used for **ordering and coverage audits only**: NeetCode, USACO Guide, CSES, CP-Algorithms, 代码随想录, labuladong and the ACM/IEEE CS2023 Algorithmic Foundations area. No text is copied:
 - USACO Guide is CC BY-NC-SA;
 - CP-Algorithms is CC BY-SA;
 - several Chinese curriculum repos carry no licence file;
@@ -261,7 +261,7 @@ attribute(item, file):
 
 **Why this shape (findings 1, 7, 8, 9):**
 - **The learner's plan plays no part.** Code decides, so a claim cannot pick the credited approach, and a plan written before the faster idea cannot hide an in-episode optimization.
-- **An empty signature never matches**, so it can't attribute arbitrary code. Unknown approaches get nothing. The intersection over the catalog's approaches is used only when a person has vouched that the list is complete.
+- **An empty signature never matches**, so it can't attribute arbitrary code. Unknown approaches get nothing.
 - **Dead code doesn't count:** a stray `import heapq` after switching to `sort()` matches no heap signature.
 - **Replay works after a catalog change.** Each event stores the full feature vector and the extractor version, so attribution can be re-run without the code, which is never stored.
 - **Other languages are `UNKNOWN` in v1.** The evaluation is Python-only (DESIGN §5.1), and a Java or C++ extractor is a later addition.
@@ -278,6 +278,9 @@ attribute(item, file):
 | a graded check answered correctly | the template's laddered nodes, or for classify the instance's key node | a **badge**, never a level |
 | a failed timed attempt, a timeout or a reveal, in retrieval or transfer mode, or on a node already ≥ learned | the attributed approach's laddered core nodes (a failing submission is attributed too) | a lapse, as in DESIGN §3.5 |
 | `parked`, `seen_before`, `no_first_step` | – | never a lapse |
+| the first re-solve here of a problem the learner solved on LeetCode, in retrieval mode | as any independent AC when it is one | a lapse only for a node already ≥ learned; `retained` needs a known date of the last contact |
+| anything on a problem within a day of solving it, seeing its solution (also while it was not open, DESIGN §3.4.1) or having help on it | – | practice at most: never a success, never a lapse |
+| anything on a problem outside the reviewed core | – | nothing, in either direction |
 
 **Guards that make these rules hold (finding 2):**
 - `submit` is **refused after the first AC** of an episode.
@@ -299,15 +302,16 @@ A check is a 2–5-minute episode (`format = check`, `mode = retrieval`, phases 
 **Grading rules (findings 10, 11):**
 - **One graded answer per instance.** It is the first parseable answer; later ones are stored ungraded.
 - **An ambiguous parse is returned for a single answer**, without grading.
+- **"I don't know" and "tell me the answer" bring the answer**, after a confirmation. It is stored as a wrong answer, so the check comes back in 2 days.
 - **A classify answer naming several non-equivalent structures is wrong**, unless the key is itself a set (exact match).
 - **No partial credit.**
 - **An instance, or a classify key, whose answer was shown in the last 14 days is never re-issued.**
-- **The answer key never leaves the tutor before grading.**
+- **The answer key never leaves the tutor before grading**, or before the learner asks for it.
   - Classify checks are masked like probes.
   - The leak audit gets the open check's key, so an answer the model states first voids the check.
 
 **Checks never change a level.** They are measurement and retrieval practice. Two things back this:
-- the evidence that such tasks *teach* is KEEP-WEAK (tracing studies are correlational or underpowered, and from CS1; 09 §2.6);
+- the evidence that such tasks *teach* is KEEP-WEAK (tracing studies are correlational or underpowered, and from CS1);
 - a learner can look an answer up.
 
 Whether check results predict later solves on the same nodes is a Tier 1 question (§10). Until it is answered, checks show as badges ("traced correctly ×2, last 9 days ago").
@@ -321,7 +325,7 @@ Whether check results predict later solves on the same nodes is a Tier 1 questio
 **For technique, ds and transform nodes, the INV-12 gates apply verbatim** (DESIGN §3.5), using eligible attributed solves that credit the node:
 - `learned`: independent ACs on ≥ 2 distinct items, ≥ 1 of them sanitized, ≥ 1 of about Medium difficulty.
 - `retained`: learned, plus a timed, sanitized, independent AC ≥ 7 days later, under DESIGN's delay conditions.
-- `transferable`: retained, plus timed independent ACs on ≥ 2 unseen, unlabeled, interleaved items on ≥ 2 days, from reviewed reserve rows, under the ≥ 3-eligible condition.
+- `transferable`: retained, plus timed independent ACs on ≥ 2 other, unseen, unlabeled, interleaved items on ≥ 2 days, from reviewed reserve rows, under the ≥ 3-eligible condition. They count from `learned` on, before or after `retained`; a failed probe takes back the ones before it.
 - **Diagnostic episodes never count toward `transferable`** (finding 4).
 
 The same words therefore mean the same evidence on every node and on the 25 skills. Content kinds have no level in v1.
@@ -365,7 +369,7 @@ At the first map view of a review cycle (default: weekly), the steps are:
 3. The map is shown with the differences, e.g. "you rated union-find solid; your last two union-find traces were wrong".
 
 **Why this order:**
-- the only OLM outcome gain in 09 came with self-assessment first (Long & Aleven 2013, KEEP-WEAK);
+- the only outcome gain we found for open learner models came with self-assessment first (Long & Aleven 2013, KEEP-WEAK);
 - calibration feedback reduced overconfidence (Callender et al. 2016, KEEP-WEAK).
 
 The learner can skip; the skip is recorded.
@@ -409,10 +413,10 @@ It replaced the old cue question, so consolidation is not longer.
 
 | Use | Reads | Effect | Evidence status | Kill rule: margin · N · default if inconclusive | v1 |
 |---|---|---|---|---|---|
-| Approach attribution | live approaches, signatures, features | credit what the file shows | competence-based KST (08 §2); fixes a credit defect | Tier 0: wrong-attribution rate ≤ 5 % on reference, dead-code and mixed-feature files · ≥ 50 files per approach family · **if not met: revert to the single-primary Q-matrix plus `UNKNOWN`** | live after audit |
+| Approach attribution | live approaches, signatures, features | credit what the file shows | competence-based KST; fixes a credit defect | Tier 0: wrong-attribution rate ≤ 5 % on reference, dead-code and mixed-feature files · ≥ 50 files per approach family · **if not met: revert to the single-primary Q-matrix plus `UNKNOWN`** | live after audit |
 | Outer fringe | live hard `requires`, levels | introduce what is ready; offer 2–4 equivalent techniques | mastery gating KEEP-WEAK (Kulik et al. 1990); choice is motivational only (learner control g = 0.05, Karich et al. 2014) | pooled: transfer success after introduction not ≥ 5 points better than `intro_rank` order · ≥ 300 introductions · **default: keep `intro_rank` only** | live |
 | Optimize follow-ups and `xf` levels | item transforms | the learner derives the faster approach; consolidation is the comparison | comparison KEEP-WEAK | pooled: `optimize` evidence must raise the odds of a first-try fast AC on unseen items (OR ≥ 1.5) · ≥ 100 learners with both · **default: keep follow-ups, hide `xf` levels (badges only)** | live |
-| Transfer selection | `surface`, `title_leaks`, pools, variant groups | unseen, unlabeled items on a different surface | interleaving KEEP (02) | supply rule; no kill test | live |
+| Transfer selection | `surface`, `title_leaks`, pools, variant groups | unseen, unlabeled items on a different surface | interleaving KEEP | supply rule; no kill test | live |
 | Teaching content | node content fields | vetted invariants, subgoals, failure conditions, misconceptions | subgoal labels KEEP-WEAK | Tier 0: wrong-explanation rate not lower than arm B's, which has the same files · **default: keep (it is B's content too)** | live |
 | Parsing and leak lexicon | `aliases`, `leak_terms` | parse answers and links; detect technique names in model prose | reliability | Tier 0: label-leak precision ≥ 0.9 on the labelled set, including Chinese and paraphrase cases · **default: fix the terms** | live |
 | Map display | everything above | text map; HTML outside the session | OLM KEEP-WEAK | Tier 1 within C (§10): no harm to time-on-task or return rate · **default: keep the text map, cut HTML if unused** | live |
@@ -424,12 +428,17 @@ It replaced the old cue question, so consolidation is not longer.
 This is the one ordered list. DESIGN §3.5, the `session_plan` description and the `tutor-session` skill all follow it (finding 24).
 
 1. Close or resume the open episode.
-2. **Transfer probes** (≤ 2). They may start only before any other episode, check or map view in the session.
+2. **Transfer probes** (≤ 2), only when a solve can count: ≥ 3 skills at `learned` or above, and no other probe of that skill on the same day. They may start only before any other episode, check or map view in the session.
 3. Due item re-tests (≤ 40 % of the budget).
 4. Due **checks** (≤ 4, ≤ 15 % of the budget), shown as a count. A node's first check is due 3 days after its first attributed AC, if a v1 template exists for it. After that: ×2.5 after a correct answer, back to 2 days after a wrong one, capped at 60 days. The old 5-minute recall items were scheduling-only, and checks take over their overflow role.
 5. One integrity probe: a fragile node, or the oldest open hypothesis.
-6. Placement diagnostics, as in DESIGN §3.5. There is no structure-guided inference.
-7. Acquisition from the outer fringe, offering 2–4 equivalent techniques. A new skill's first 1–2 items are blocked. An **optimize follow-up** is offered after an accepted slower approach on an item with a transform; it is the one exception to the unseen rule. Its AC updates the item's re-test card like any independent solve.
+6. Placement diagnostics, as in DESIGN §3.5. There is no structure-guided inference. Steps 2 and 6 wait until the learner's list of problems on LeetCode has been read to the end, because a problem on it is not new to them.
+   - **6b. Old solves.** A core problem the learner solved on LeetCode and never worked on here, or only looked at (DESIGN §3.5, `visitOnly`), comes back as a cold re-solve with the full time limit. This happens only in a skill whose prerequisites are met, that is below `retained`, that has nothing left to practise and that this session has not touched. The last submission, and the last look at it here, is at least 2 days old or its date is unknown. The skill practised longest ago comes first, one problem per skill and session, within the 40 % of step 3. After its close its normal card takes over.
+7. Acquisition from the outer fringe, offering 2–4 equivalent techniques. Problems the learner tried on LeetCode and never solved are practice like new ones. A new skill's first 1–2 items are blocked. An **optimize follow-up** is offered after an accepted slower approach on an item with a transform; its AC updates the item's re-test card like any independent solve.
+
+**The plan is never empty while such a problem is left.** When the steps above give nothing to solve, one core problem from the learner's LeetCode history is added, whatever the level and the order of its skill: one they only tried, as practice, else one they solved, as in 6b. When none is left either, the learner reads when the next problem is ready, and that they can name any problem.
+
+**What the learner names goes before all of this.** Any catalog problem opens by name, met before or not (DESIGN §3.2).
 
 ---
 
@@ -439,7 +448,7 @@ The knowledge base changes **only through `learnctl catalog`** and a version bum
 
 - **Audits.**
   - A core's model review covers its items (approach mappings), reserves and templates; catalog install marks them reviewed. No person audits rows: the plugin's only user is its learner.
-  - LLM-proposed edges stay inert until a review covers them: 08 found no measured accuracy for LLM-built prerequisite graphs on algorithms (08 §8).
+  - LLM-proposed edges stay inert until a review covers them: we found no measured accuracy for LLM-built prerequisite graphs on algorithms.
 - **Data-driven proposals** come from the pooled, opt-in event log:
   - learning-curve split and merge;
   - edge validation: a hard `requires` stays only if learned-A predicts success on B beyond B's base rate;
@@ -488,7 +497,7 @@ V, the delayed, independent, unlabeled transfer per learner-minute, stays the on
 
 ## 11. Claude Code first
 
-v1 targets Claude Code only. The deferred Codex files are in skeleton/deferred/codex/.
+v1 targets Claude Code only. The deferred Codex files are not published.
 
 **Gone from v1:**
 - the learner `CODEX_HOME`, the hook-trust step and `--agent codex`;
@@ -503,7 +512,7 @@ The proxy is still justified on Claude Code alone. It closes the upstream `probl
 - `--settings` (Read-deny on state and on `map/`; `ask` on submit and reveal);
 - `/reload-plugins` after a governed skill update.
 
-**INV-21 (HARD): inert outside `learnctl`** (finding 19).
+**INV-21 (HARD): inert outside `learnctl`** (finding 19). Learn mode came later and is a second valid launch, bound to the session by the learner's own command (DESIGN §3.6.1); the rules below are those of `learnctl study`.
 - **Every hook first checks the launch.** `LEARN_LAUNCH_ID` must name a launch row that is **open and unexpired**. Its plugin root must equal `CLAUDE_PLUGIN_ROOT`. The launch is bound to the session on first use (H1); re-binding is allowed only for `clear`, `compact` or `fork` of the same session.
 - **When the check fails,** a hook exits silently. One exception keeps fail-closed behaviour fail-closed: if the variable is set but the lookup fails, H3a still denies direct upstream LeetCode tools.
 - **Two loaded copies of the plugin** (a marketplace install plus a launch) make H1 and `doctor` refuse the session.
@@ -548,11 +557,11 @@ This is derived from the seed rows and the rules above; Tier 0 runs it as a fixt
 **Before day 1.** Placement: two diagnostic ACs each make three skills learned, among them `two-pointers`. That unblocks the `sliding-window` techniques, and the fringe offers *variable window*, *prefix range sum* or *heap: top-k*. The learner picks the window.
 
 **Day 1 (acquisition, *longest-substring-without-repeating-characters*).**
-- **The attempt.** The learner plans "check every substring with a set" at 60 %. Their first submit TLEs. Its features {`nested_loop`, `hash_set`} match only the `brute` signature, so it is attributed to `brute`.
+- **The attempt.** The learner plans "check every substring with a set" at 60 %. Their first submit TLEs. Its features {`nested_loop`, `hash_set`} match only the `brute` signature (`nested_loop`, a weak one: it names the approach and credits nothing), so it is attributed to `brute`.
 - **Failure analysis.** They predict "too slow, I recheck everything" before seeing the case. They rewrite with two indices and a last-seen map, and get AC: features {`two_index`, `hash_map`} → `window`.
 - **Credit.**
   - The move brute → window happened inside one episode, and the window was never shown, so `xf.nested-scan-to-window` gets `optimize` evidence.
-  - `tech.sliding-window-variable` and `ds.hash-map` (both core in `window`) get an independent solve, and the approach's one skill, `sliding-window`, gets the AC.
+  - `tech.sliding-window-variable` (core in `window`) gets an independent solve, and the approach's one skill, `sliding-window`, gets the AC. `ds.hash-map` is only a support node there and gets nothing.
 - **Consolidation.**
   - Question 3, from memory: "it's like the fruit baskets one". The learner solved *fruit-into-baskets* before, so the link is **supported** (shared core node).
   - The contrast shown is not the window, since that is what they wrote.
@@ -571,15 +580,14 @@ This is derived from the seed rows and the rules above; Tier 0 runs it as a fixt
 - **The due re-test of day 1's item.** It is sanitized, timed and cold. The window AC is independent.
   - `tech.sliding-window-variable`: two distinct items, one sanitized, Medium, so **learned**.
   - The `sliding-window` skill reaches **learned** by the same predicate.
-  - `ds.hash-map` stays acquiring: both of its solves are on the same item.
   - `xf.nested-scan-to-window` stays **acquiring**: its two solves were not sanitized, and a re-solve of a seen item is not unseen. It needs a sanitized, unseen first-try fast AC, which a later transfer probe can give.
-- **What the map shows after close:** a technique and a skill at learned, a move with an `optimize` and a solve but no level yet, a counterexample badge, one supported learner link, and a data structure at acquiring.
+- **What the map shows after close:** a technique and a skill at learned, a move with an `optimize` and a solve but no level yet, a counterexample badge, and one supported learner link.
 
 ---
 
 ## 14. Risks, open questions, unverified
 
-**Measured in Tier 0** (skeleton/eval/tier0/). Each round was measured once, on sealed blind test sets, after tuning on dev only:
+**Measured in Tier 0** (the test data is not published). Each round was measured once, on sealed blind test sets, after tuning on dev only:
 - **Round 1 met neither target.** Attribution was 5.6% wrong, mostly through one-feature signatures; the leak detector's full-leak recall was 0.672.
 - **Rounds 2 to 5 met their targets.** The current measurements are round 3 for attribution (extractor `py-ast-4`) and round 5 for the leak detector (`leak-det-1.3.0` with judge `judge-4`):
   - **Attribution:** 2.0% wrong over 800 fresh files (95% interval 1.2–3.2%; target ≤ 5%), with the weak rule and exclusions of §4.1, so the §7 kill rule does not fire. Approaches the catalog lacks are still 9.4% confidently wrong.
@@ -595,13 +603,13 @@ This is derived from the seed rows and the rules above; Tier 0 runs it as a fixt
 
 - **The seed is model-drafted, and only the trial core is reviewed.** `learnctl study` refuses an uncovered core outside Tier 0 simulation.
 - **Attribution depends on the feature extractor and on signatures.**
-  - Non-essential signature tokens under-credit; e.g. the seed's window signature includes `hash_map`, so a window written with a set is `UNKNOWN`.
+  - Non-essential signature tokens under-credit; e.g. the window signature of *longest-substring-without-repeating-characters* needs `two_index`, so a window kept as a string, list or deque buffer is `UNKNOWN`.
   - Review and the per-item `UNKNOWN` rate are the corrective.
   - v1 attributes Python only.
-- **Granularity.** 75 technique leaves against research/08's advice to grow past 25 only after split tests. The 25-skill ladder stays the headline claim, and leaf levels use the same gates. Learning-curve refinement (§9) decides splits and merges on pooled data.
+- **Granularity.** 75 technique leaves against the advice in the prior art to grow past 25 only after split tests. The 25-skill ladder stays the headline claim, and leaf levels use the same gates. Learning-curve refinement (§9) decides splits and merges on pooled data.
 - **Checks may not be valid measures.** That is why they are badges.
-- **Evidence strength.** Everything in §2's activities column except closed-book retrieval and interleaving is KEEP-WEAK for adults practising algorithms: indirect, or from K-12/CS1 (09). Nothing here claims more than §10 tests.
-- **Unverified citations.** 26 [UNVERIFIED] marks remain in 08 and 26 in 09, mostly effect sizes and N in secondary studies. No KEEP decision rests on an unverified number.
+- **Evidence strength.** Everything in §2's activities column except closed-book retrieval and interleaving is KEEP-WEAK for adults practising algorithms: indirect, or from K-12/CS1. Nothing here claims more than §10 tests.
+- **Unverified citations.** 52 [UNVERIFIED] marks remain in the working papers, mostly effect sizes and N in secondary studies. No KEEP decision rests on an unverified number.
 
 ---
 

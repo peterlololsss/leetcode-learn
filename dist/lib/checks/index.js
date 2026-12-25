@@ -318,6 +318,12 @@ export function grade(template, seed, answerText, ctx = {}) {
   };
 }
 
+/** The learner does not know, or asked for the answer: graded as not known, with the answer. */
+export function giveUp(template, seed, ctx = {}) {
+  const inst = instantiate(template, seed, ctx);
+  return { status: 'given_up', parsed: null, correct: false, expected: inst.display_key, rule: ruleFor(template, inst.key, ctx), detail: null };
+}
+
 /**
  * The laddered nodes (technique, ds, transform) a correct answer badges: the
  * template's own laddered nodes; for classify, the instance's key nodes.

@@ -17,7 +17,7 @@ export function sandbox() {
   const home = path.join(dir, 'learn-home');
   const env = {
     PATH: process.env.PATH || '/usr/bin:/bin',
-    HOME: path.join(dir, 'user-home'),
+    HOME: path.join(dir, 'user-home'), USERPROFILE: path.join(dir, 'user-home'),
     LEARN_HOME: home,
     LEARNCTL_NO_KEYCHAIN: '1',
     LEARNCTL_CLAUDE_JSON: path.join(dir, 'claude.json'),

@@ -17,16 +17,16 @@ export const OWN_HOOKS = {
   SessionStart: [{ matcher: 'startup|resume|clear|compact|fork', args: ['session-start'], timeout: 10 }],
   UserPromptSubmit: [{ args: ['user-prompt-submit'], timeout: 60 }],
   PreToolUse: [
-    { matcher: '^mcp__.*__(get_problem_solution|list_problem_solutions|submit_solution|run_code|get_problem_submission_report|get_all_submissions|get_recent_submissions|get_recent_ac_submissions)$', args: ['pre-tool-use', '--gate', 'upstream-direct'], timeout: 5, onFailure: 'block' },
-    { matcher: '^mcp__(plugin_leetcode-learn_)?tutor__.*$', args: ['pre-tool-use', '--gate', 'tutor-attest'], timeout: 5 },
-    { matcher: '*', args: ['pre-tool-use', '--gate', 'gate'], timeout: 5 },
+    { matcher: '^mcp__.*__(get_problem_solution|list_problem_solutions|submit_solution|run_code|get_problem_submission_report|get_all_submissions|get_recent_submissions|get_recent_ac_submissions)$', args: ['pre-tool-use', '--gate', 'upstream-direct'], timeout: 30, onFailure: 'block' },
+    { matcher: '^mcp__(plugin_leetcode-learn_)?tutor__.*$', args: ['pre-tool-use', '--gate', 'tutor-attest'], timeout: 30 },
+    { matcher: '*', args: ['pre-tool-use', '--gate', 'gate'], timeout: 30 },
   ],
-  PostToolUse: [{ matcher: '^AskUserQuestion$', args: ['post-tool-use'], timeout: 5 }],
+  PostToolUse: [{ matcher: '^AskUserQuestion$', args: ['post-tool-use'], timeout: 30 }],
   Stop: [
-    { args: ['stop', '--audit', 'full-turn'], timeout: 10 },
+    { args: ['stop', '--audit', 'full-turn'], timeout: 30 },
     { args: ['stop', '--audit', 'judge-in-session'], timeout: 90, asyncRewake: true },
   ],
-  PreCompact: [{ matcher: 'manual|auto', args: ['pre-compact'], timeout: 5 }],
+  PreCompact: [{ matcher: 'manual|auto', args: ['pre-compact'], timeout: 30 }],
   SessionEnd: [{ args: ['session-end'], timeout: 1 }],
 };
 

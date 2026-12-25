@@ -88,12 +88,17 @@ function parseAttrs(src) {
   return attrs;
 }
 
+/** A quoted attribute value. The bare one below may not start as one: read both ways, a long broken tag would take hours. */
+const QUOTED = String.raw`(?:"[^"]*"|'[^']*')(?=\s|/?>)`;
+const TAG_RE = String.raw`<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<![^>]*>|</\s*([A-Za-z][A-Za-z0-9-]*)\s*>`
+  + String.raw`|<([A-Za-z][A-Za-z0-9-]*)((?:\s+[^\s=/>"']+(?:\s*=\s*(?:${QUOTED}|(?!${QUOTED})[^\s>]+))?)*)\s*(/?)>`;
+
 /** Tolerant HTML parser: returns a root node {tag:'#root', children}. */
 function parseHtml(html) {
   const root = { tag: '#root', attrs: {}, children: [] };
   const stack = [root];
   const top = () => stack[stack.length - 1];
-  const re = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<![^>]*>|<\/\s*([A-Za-z][A-Za-z0-9-]*)\s*>|<([A-Za-z][A-Za-z0-9-]*)((?:\s+[^\s=/>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>/g;
+  const re = new RegExp(TAG_RE, 'g');
   let last = 0;
   let m;
   let dropDepth = 0;
@@ -468,6 +473,9 @@ function acRateOf(stats) {
   return undefined;
 }
 
+/** Does this mode show an opaque name instead of the title? `leaks()`: does the title name the technique? */
+export const titleHidden = (mode, leaks) => mode === 'diagnostic' || mode === 'transfer' || (mode === 'retrieval' && leaks());
+
 /**
  * Build what the learner sees for an episode.
  *
@@ -500,9 +508,7 @@ export function presentProblem(problem, opts = {}) {
   const labels_shown = [];
 
   // title
-  let hideTitle = false;
-  if (mode === 'diagnostic' || mode === 'transfer') hideTitle = true;
-  else if (mode === 'retrieval') hideTitle = typeof titleLeaks === 'boolean' ? titleLeaks : titleNamesTechnique(p.title, terms);
+  const hideTitle = titleHidden(mode, () => (typeof titleLeaks === 'boolean' ? titleLeaks : titleNamesTechnique(p.title, terms)));
   if (hideTitle && !(typeof opaqueTitle === 'string' && opaqueTitle.trim())) {
     throw new TypeError('presentProblem: opaqueTitle is required when the title is hidden');
   }

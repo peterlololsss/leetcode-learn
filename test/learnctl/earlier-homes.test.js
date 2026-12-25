@@ -73,6 +73,24 @@ function earlierHome({ schema = 3, change = '', text = SQL } = {}) {
   return sb;
 }
 
+test('a list of LeetCode problems that an earlier version read, without dates, changes no solve, level or re-test', () => {
+  const items = [['two-sum', 'SOLVED'], ['contains-duplicate', 'ATTEMPTED'], ['3sum', 'SOLVED'], ['valid-anagram', 'ATTEMPTED']]
+    .map(([slug, status]) => ({ slug, status, num_submitted: 2, last_submitted_s: null }));
+  const sb = earlierHome({ change: `INSERT INTO events (event_uuid, ts_ms, type, actor, source, capture, attested, payload_v, payload)
+    SELECT 'list', MAX(ts_ms), 'history_imported', 'judge', 'tutor/0.2.0', 'observed', 1, 1, '${JSON.stringify({ items })}' FROM events` });
+  try {
+    const old = snapshot(sb.home);
+    const ctx = sb.open();
+    assert.equal(ctx.rebuildError, null);
+    ctx.close();
+    const now = snapshot(sb.home);
+    for (const t of RECORDS.filter((x) => x !== 'item_exposure')) assert.deepEqual(now[t], old[t], t);
+    const status = Object.fromEntries(now.item_exposure.map((r) => [r.slug, r.history_status]));
+    for (const it of items) assert.equal(status[it.slug], it.status, it.slug);
+    assert.match(sb.run(['verify']).out, /verify: OK/);
+  } finally { sb.cleanup(); }
+});
+
 for (const schema of [1, 2, 3, 4]) {
   test(`a home of schema ${schema}: the log, settings and records are kept in today's schema`, () => {
     const sb = earlierHome({ schema });

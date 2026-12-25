@@ -1,5 +1,6 @@
-// intents.js: two learner intents read from fixed phrases (research/04 §4.3 H2):
-// "reviews later" (a token for session_plan) and "I have seen this problem".
+// intents.js: learner intents read from fixed phrases (DESIGN §3.4, H2):
+// "reviews later" (a token for session_plan), "I have seen this problem", and
+// "I don't know" as the whole answer to a short check (givesUp).
 // Requests for a hint, the solution or a stop are not classified here: the tutor
 // reads them and quotes the learner's whole sentence (tools.js request()).
 // Pure functions, no dependencies, no side effects at import time.
@@ -133,4 +134,35 @@ export function classifyIntents(prompt) {
   const cl = clauses(s);
   for (const k of INTENTS) out[k] = matchIntent(cl, LEXICON[k]);
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// "I don't know"
+// ---------------------------------------------------------------------------
+
+// Words that add nothing to a clause: "honestly, I really don't know, sorry".
+const EN_FILL = "(?:(?:um+|uh+|hmm+|well|ok(?:ay)?|so|sorry|honestly|frankly|please|pls|just|really|actually|then|now|i think|i guess|i'?m afraid|to be honest|tbh)\\s+)*";
+const EN_TAIL = "(?:\\s+(?:sorry|please|pls|then|now|honestly|really|at all|thanks|thank you|tbh))*";
+const EN_GIVE_UP = [
+  "(?:i )?(?:really |just |honestly )*(?:do not|don'?t) know(?: (?:it|this|this one|that|that one|the answer|how|how to (?:do|answer|solve) (?:it|this|that)))?",
+  "(?:i )?(?:do not|don'?t) have (?:a clue|any idea|an idea)", "(?:i have |i'?ve got )?no (?:idea|clue)", "(?:i'?m )?clueless",
+  'idk', 'dunno', 'i dunno', '(?:i )?(?:give|giving) up', "i'?m giving up", "(?:i )?(?:can'?t|cannot|can not) (?:answer|do|solve)(?: (?:it|this|this one|that))?", '(?:i )?pass',
+  '(?:can you |could you )?(?:just )?(?:tell|show|give) me(?: the)? (?:answer|solution)', "what(?:'?s| is) the answer",
+];
+const ZH_FILL = '(?:嗯|呃|额|唉|哎|啊|那|就|好吧|抱歉|对不起|不好意思|说实话|老实说|我|真的?|实在|完全|确实|也|还是|直接|请|麻烦|你|这(?:道|个)?题?|答案)*';
+const ZH_TAIL = '(?:了|啊|呀|哦|噢|呢|吧|啦|诶|欸|这(?:道|个)?题?|答案|怎么做|怎么答)*';
+const ZH_GIVE_UP = '(?:不知道|不晓得|不清楚|不会(?:做|答)?|答不(?:出来|上来|了|出)|想不(?:出来|到|出)|做不(?:出来|了|出)|(?:没有?|毫无)(?:什么|任何|一点)?(?:思路|头绪|想法)|没概念|放弃|(?:告诉我|给我(?:看)?|看(?:一下|看)?|公布|揭晓)(?:正确)?答案)';
+const FILL_ONLY = new RegExp(`^(?:${EN_FILL}(?:um+|uh+|hmm+|well|ok(?:ay)?|sorry|honestly|please|thanks|thank you|tbh)|(?:嗯+|呃+|额+|唉|哎|啊|好吧|抱歉|对不起|不好意思|说实话|老实说|谢谢))$`, 'u');
+const GIVE_UP = new RegExp(`^(?:${EN_FILL}(?:${EN_GIVE_UP.join('|')})${EN_TAIL}|${ZH_FILL}${ZH_GIVE_UP}${ZH_TAIL})$`, 'u');
+
+/**
+ * Does the whole message say no more than "I don't know" or "tell me the answer"? Every clause must, so an answer with a
+ * doubt beside it ("I don't know, maybe a heap") is still an answer. A doubt alone ("not sure", "not yet") is not one.
+ * @param {string} text the learner's message
+ */
+export function givesUp(text) {
+  const parts = String(text ?? '').normalize('NFKC').replace(/[‘’ʼ]/g, "'").toLowerCase()
+    .split(/[.!?;。！？；…~\n,，、\p{Extended_Pictographic}]+|\s+(?:but|and|so)\s+|但是|不过|所以/u)
+    .map((c) => c.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return parts.some((c) => GIVE_UP.test(c)) && parts.every((c) => GIVE_UP.test(c) || FILL_ONLY.test(c));
 }

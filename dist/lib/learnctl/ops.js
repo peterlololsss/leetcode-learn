@@ -13,7 +13,7 @@ import os from 'node:os';
 import { openDb, tx, getMeta, setMeta } from '../db.js';
 import { installCatalog, catalogStatus } from '../catalog.js';
 import { loadCatalog } from './core.js';
-import { rebuild, rebuildOrKeep, derivedChecksum, outdated, rebuildFailure } from '../projector.js';
+import { rebuild, rebuildOrKeep, derivedChecksum, outdated, rebuildFailure, lastSwitch, isSimulationRecord, simulatedProblems } from '../projector.js';
 import { appendEvent, SRC } from '../events.js';
 import { finalizeSession } from '../audit.js';
 import { CATALOG_DIR } from '../paths.js';
@@ -97,25 +97,51 @@ export function catalogCounts(db) {
   };
 }
 
+// ------------------------------------------------------------------ the simulation's record and the real one
+
+/** Does the record still have to be made the simulation's (`simulation`) or the learner's own before it is used as that? */
+export const unsettled = (db, simulation) => (simulation ? !lastSwitch(db)?.simulation : lastSwitch(db)?.simulation !== false && simulatedProblems(db) > 0);
+
+/**
+ * Make the record the simulation's or the learner's own, before a session starts in it or it is shown as that. The log
+ * keeps every event; which ones count follows from this one (projector.js). While a session of the other kind is open
+ * nothing changes, because its open problem would leave the records.
+ * @returns {{busy?: true, dropped?: number, rebuildError?: string|null}} dropped: simulated problems that do not count
+ */
+export function settleRecord(ctx, simulation, { me = null } = {}) {
+  const { db } = ctx;
+  if (!unsettled(db, simulation)) return {};
+  closeEndedLaunches(ctx, { me });
+  const other = db.prepare('SELECT 1 FROM launches WHERE closed_ms IS NULL AND expires_ms > ? AND session_id IS NOT NULL AND simulation <> ? LIMIT 1');
+  if (other.get(ctx.now(), simulation ? 1 : 0)) return { busy: true };
+  return tx(db, () => {
+    const replay = simulatedProblems(db) > 0 && isSimulationRecord(db) !== simulation;
+    appendEvent(db, ctx, { type: 'settings_changed', actor: 'harness', source: SRC.learnctl, capture: 'computed', attested: 1, payload: { key: 'simulation', value: simulation } });
+    return { ...(simulation ? {} : { dropped: simulatedProblems(db) }), rebuildError: replay ? rebuildOrKeep(db, ctx) : null };
+  });
+}
+
+/** What the learner reads of it, once. */
+export const droppedText = (n) => `${n} simulated problem${n === 1 ? '' : 's'} in this record no longer count${n === 1 ? 's' : ''}: the mock judge accepts everything. A simulation now keeps a record of its own`;
+
+/** Above everything that shows a simulation's record. */
+export const SIMULATION_RECORD = "This is the simulation's record, not your real one: its mock judge accepts everything.";
+
 // ------------------------------------------------------------------ replay diff, backup
 
 /**
- * Copy the live DB (VACUUM INTO, consistent under WAL), rebuild the copy from its events, and compare
- * projection checksums. Works on a read-only connection.
- * @returns {{ok: boolean, live: string, replay: string, events: number}}
+ * Copy the live DB (VACUUM INTO, consistent under WAL), rebuild the copy from its events and hand it to `fn`. Works on a
+ * read-only connection. `countSimulation`: with the simulated problems, whosever record it is.
  */
-export function replayDiff(db, { params, paramsHash, now }) {
+export function withReplay(db, { params, paramsHash, now, countSimulation }, fn) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'learnctl-verify-'));
   const file = path.join(dir, 'replay.db');
   try {
     db.prepare('VACUUM INTO ?').run(file);
     const copy = openDb(file);
     try {
-      const live = derivedChecksum(db);
-      rebuild(copy, { params, paramsHash, now, simulation: false });
-      const replay = derivedChecksum(copy);
-      const events = copy.prepare('SELECT COUNT(*) AS n FROM events').get().n;
-      return { ok: live === replay, live, replay, events };
+      rebuild(copy, { params, paramsHash, now, simulation: false, countSimulation });
+      return fn(copy);
     } finally {
       copy.close();
     }
@@ -124,8 +150,41 @@ export function replayDiff(db, { params, paramsHash, now }) {
   }
 }
 
+/**
+ * Do the live projections equal a replay of the log?
+ * @returns {{ok: boolean, live: string, replay: string, events: number}}
+ */
+export function replayDiff(db, { params, paramsHash, now }) {
+  return withReplay(db, { params, paramsHash, now }, (copy) => {
+    const [live, replay] = [db, copy].map(derivedChecksum);
+    return { ok: live === replay, live, replay, events: copy.prepare('SELECT COUNT(*) AS n FROM events').get().n };
+  });
+}
+
+/** The one command that puts the LeetCode server where installedServer looks. npm itself reads the ~, also on Windows. */
+export const INSTALL_SERVER = 'npm install --prefix ~/leetcode-mcp-server @jinzcdev/leetcode-mcp-server@1.5.1';
+
+/**
+ * The LeetCode server that this command installed in the user's home folder, for when no path is configured.
+ * @returns {{entry?: string, problem?: string}} problem: it is there in a version that upstream.js was not written for
+ */
+export function installedServer() {
+  const pkg = path.join(os.homedir(), 'leetcode-mcp-server', 'node_modules', '@jinzcdev', 'leetcode-mcp-server');
+  const entry = path.join(pkg, 'build', 'index.js');
+  if (!existsSync(entry)) return {};
+  let version = null;
+  try { version = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8')).version; } catch { /* not a package that npm installed */ }
+  if (/^1\.(4\.0|5\.\d+)$/.test(version)) return { entry };
+  return { problem: `the LeetCode server in ${pkg} is version ${version ?? 'unknown'}, and leetcode-learn works with 1.4.0 or 1.5.x` };
+}
+
 /** What to say when the records could not be computed again after an update. */
 export const rebuildFailedText = (reason) => `your records could not be computed again after an update of leetcode-learn (${reason}). They stay as they were, and you can go on practising`;
+
+/** What to say about a stored failure (projector.js rebuildFailure). */
+export const failureText = (f) => (f.close
+  ? `a problem was closed and its result is saved, but your levels and due dates could not be updated with it (${f.reason}). Until that works they can be out of date; nothing is lost, and you can go on practising`
+  : rebuildFailedText(f.reason));
 
 /**
  * Why the live records may differ from a replay without a projector bug: another version built them.
@@ -133,7 +192,7 @@ export const rebuildFailedText = (reason) => `your records could not be computed
  */
 export function otherVersion(db) {
   const f = rebuildFailure(db);
-  if (f) return { failed: true, text: `${rebuildFailedText(f.reason)}. This was tried once, by version ${f.version}. To try again, run learnctl rebuild; if that fails too, update the plugin or report this message, and keep the learner home` };
+  if (f) return { failed: true, text: `${failureText(f)}. This was tried once, by version ${f.version}. To try again, run learnctl rebuild; if that fails too, update the plugin or report this message, and keep the learner home` };
   return outdated(db) ? { failed: false, text: 'the records were built by an earlier version of leetcode-learn. They are computed again at the next start of learn mode or study, or with learnctl rebuild' } : null;
 }
 

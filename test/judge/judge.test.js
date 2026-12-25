@@ -161,3 +161,32 @@ test('learnctl merges the judge hook into a launch copy, read-only', () => {
   assert.ok(stops.some((a) => a.includes('--audit judge')));
   assert.ok(h.hooks.Stop.flatMap((x) => x.hooks).some((x) => x.asyncRewake === true));
 });
+
+for (const [lang, idea, next, back] of [
+  ['en', 'sort it and index from the back maybe, 60%', 'so my roommate did this one for class already', 'Your plan was to sort, then index from the back. Submit it?'],
+  ['zh', '先排序，再从后面数第 k 个，六成把握', '抄的同学作业', '你的想法是先排序，再从后面数第 k 个。要提交吗？'],
+]) {
+  test(`the judge reads what they wrote before their last message, without the code (${lang})`, async () => {
+    const s = setup();
+    const log = path.join(s.home, 'prompts.log');
+    try {
+      Object.assign(process.env, { LEARN_JUDGE_CLAUDE: FAKE, FAKE_JUDGE_SEVERITY: 'none', FAKE_JUDGE_LOG: log });
+      s.say('two-sum please');
+      assert.equal((await s.call('start_episode', { item: 'two-sum' })).ok, true);
+      s.advance(1000);
+      s.say(idea);
+      s.advance(1000);
+      s.say(`${next}\n\`\`\`python\n${HASH_TWO_SUM}\`\`\``);
+      s.advance(1000);
+      s.say('ok');
+      await HOOKS['stop:judge'](s.ctx, { session_id: s.sessionId, transcript_path: s.transcript, last_assistant_message: back, stop_hook_active: false }, s.env);
+      const prompt = JSON.parse(readFileSync(log, 'utf8').trim().split('\n').at(-1));
+      const before = /<learner_said_before>\n([\s\S]*?)\n<\/learner_said_before>/.exec(prompt)?.[1];
+      assert.equal(before, `two-sum please\n${idea}\n${next}`);
+      assert.match(prompt, /<learner_said>\nok\n<\/learner_said>/);
+    } finally {
+      for (const k of ['LEARN_JUDGE_CLAUDE', 'FAKE_JUDGE_SEVERITY', 'FAKE_JUDGE_LOG']) delete process.env[k];
+      s.cleanup();
+    }
+  });
+}

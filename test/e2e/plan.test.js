@@ -276,7 +276,13 @@ async function placementThenClose(s, skill, how) {
       s.advance(60 * 60_000);
       s.say('please show me the solution');
       const rv = await s.call('reveal', { episode_id: id, asked: 'please show me the solution' });
-      assert.equal(rv.code, 'diagnostic', 'a placement check never shows a solution');
+      assert.ok(rv.solution, 'the check ends, and the problem is shown as practice: ' + JSON.stringify(rv));
+      assert.equal(s.ep(id).outcome, 'parked');
+      s.say('thanks');
+      await s.call('close_episode', { episode_id: rv.now_practice.episode_id, reason: 'revealed' });
+      assert.equal(s.ep(rv.now_practice.episode_id).outcome, 'revealed');
+    } else if (how === 'reveal in an older log') {
+      s.advance(60 * 60_000);
       // Older logs hold reveals in placement episodes; the plan must still honour them.
       appendEvent(s.db, s.ctx, { type: 'reveal', actor: 'agent', source: SRC.tutor, capture: 'observed', attested: 1, session_id: s.sessionId, episode_id: id, slug: entry.slug, payload: { topic_id: '42', learner_confirmed: true } });
       await s.call('close_episode', { episode_id: id, reason: 'timeout' });
@@ -302,7 +308,8 @@ for (const [skill, easy] of [['stack', 'valid-parentheses'], ['prefix-sum', 'ran
         assert.ok(!plan.some((e) => e.kind === 'retest' && e.slug === easy), 'not also a due re-test');
         const { started } = await s.startPlanned((e) => e.kind === 'acquisition' && e.slug === easy);
         assert.ok(started?.episode_id, 'start refused: ' + JSON.stringify(started));
-        assert.equal(s.ep(started.episode_id).e0, 4, 'scaffolded');
+        assert.equal(s.events('episode_started').at(-1).payload.e0, 4, 'scaffolded');
+        assert.equal(s.ep(started.episode_id).e0, 0, 'and nothing counts as given yet');
         assert.equal(s.ep(started.episode_id).unseen_at_start, 0);
         await s.call('close_episode', { episode_id: started.episode_id, reason: 'no_first_step' });
         s.advance(DAY); s.newSession();
@@ -312,7 +319,7 @@ for (const [skill, easy] of [['stack', 'valid-parentheses'], ['prefix-sum', 'ran
   }
 }
 
-for (const how of ['ac', 'reveal']) {
+for (const how of ['ac', 'reveal', 'reveal in an older log']) {
   test(`a placement item the learner solved or was shown (${how}) does not return as practice (core#R3C-01)`, async () => {
     const s = coreSetup(['stack']);
     try {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,7 +15,7 @@ import { PLUGIN_ROOT } from '../../dist/lib/paths.js';
 async function computer(run) {
   const dir = mkdtempSync(path.join(tmpdir(), 'll-ended-'));
   const home = path.join(dir, 'home');
-  const env = { PATH: process.env.PATH, HOME: dir, LEARN_HOME: home, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'c.json'),
+  const env = { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, LEARN_HOME: home, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'c.json'),
     LEARN_JUDGE_CLAUDE: path.join(dir, 'none'), CLAUDE_PLUGIN_OPTION_SIMULATION: 'true' };
   if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   const started = [];
@@ -30,7 +30,7 @@ async function computer(run) {
     async kill(p) { if (p.exitCode === null && p.signalCode === null) { p.kill('SIGKILL'); await once(p, 'exit'); } },
     hook: (event, input, claude) => { const out = node('hook.js', [event], JSON.stringify(input), claude); return out ? JSON.parse(out) : null; },
     /** Type the learn command in this session of this claude. */
-    learn: (sid, claude) => { const r = c.hook('user-prompt-submit', { session_id: sid, prompt: '/leetcode-learn:learn' }, claude); return { on: r.decision !== 'block', text: r.reason ?? r.systemMessage }; },
+    learn: (sid, claude, more = {}) => { const r = c.hook('user-prompt-submit', { session_id: sid, prompt: '/leetcode-learn:learn', ...more }, claude); return { on: r.decision !== 'block', text: r.reason ?? r.systemMessage }; },
     learnctl: (args) => node('learnctl.js', args, ''),
     write(run) { const ctx = makeCtx({ home }); try { return run(ctx); } finally { ctx.close(); } },
     open(sid) {
@@ -120,4 +120,17 @@ test('a session that cannot be judged is left alone: an older learner home, or n
   c.open('s3');
   assert.equal(c.learn('s2', await c.claude()).on, false);
   assert.equal(c.phase('s3'), 'PRESENTED');
+}));
+
+test('macOS: a session of 0.3.0 that was killed, and the computer has another name since', { skip: process.platform !== 'darwin' }, () => computer(async (c) => {
+  const claude = await c.claude();
+  const transcript_path = path.join(c.home, '..', 's1.jsonl');
+  writeFileSync(transcript_path, '');
+  assert.ok(c.learn('s1', claude, { transcript_path }).on);
+  c.open('s1');
+  c.write((ctx) => ctx.db.prepare("UPDATE launch_processes SET place = 'darwin Old-Name'").run());
+  assert.equal(c.learn('s2', await c.claude()).on, false, 'the first session is alive');
+  await c.kill(claude);
+  assert.ok(c.learn('s2', await c.claude()).on);
+  assert.equal(c.phase('s1'), 'ABANDONED');
 }));

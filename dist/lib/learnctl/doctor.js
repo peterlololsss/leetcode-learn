@@ -5,12 +5,15 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { openDb, requireSchema, HomeError, OldSchemaError } from '../db.js';
 import { pj } from '../util.js';
-import { homePaths, PLUGIN_ROOT } from '../paths.js';
+import { homePaths, learnHomes, PLUGIN_ROOT, MOCK_UPSTREAM } from '../paths.js';
+import { elsewhereText } from '../inSession.js';
 import { loadParams, paramsHash } from '../params.js';
 import { checkSkills, upstreamHash } from '../integrity.js';
-import { catalogCounts, replayDiff, otherVersion, readConfig, leetServers, cookiePresent, claudeBin } from './ops.js';
+import { isSimulationRecord } from '../projector.js';
+import { catalogCounts, replayDiff, otherVersion, readConfig, leetServers, cookiePresent, claudeBin, SIMULATION_RECORD, INSTALL_SERVER } from './ops.js';
 import { readCore, coreProblem } from './core.js';
 import { findPython } from '../attribution.js';
+import { unknownKinds } from '../foreign.js';
 
 const DAY_MS = 86_400_000;
 
@@ -40,7 +43,10 @@ export function doctor({ home, env = process.env, now = () => Date.now(), plugin
 
   // Database
   let db = null;
-  if (!existsSync(paths.db)) add('FAIL', 'database', `${paths.db} does not exist; run learnctl init`);
+  let simulation = false;
+  const elsewhere = learnHomes(env).includes(path.resolve(home)) ? elsewhereText(env) : null;
+  if (elsewhere) add('WARN', 'other record', elsewhere);
+  if (!existsSync(paths.db)) add('FAIL', 'database', `${paths.db} does not exist${elsewhere ? '' : '; run learnctl init'}`);
   else {
     try {
       db = openDb(paths.db, { readOnly: true });
@@ -51,8 +57,11 @@ export function doctor({ home, env = process.env, now = () => Date.now(), plugin
   if (db) {
     try {
       requireSchema(db);
+      simulation = isSimulationRecord(db);
+      if (simulation) add('PASS', 'record', SIMULATION_RECORD);
       dbChecks(db, { add, paths, now });
       judgeCheck(db, { add, paths });
+      kindsCheck(db, add);
     } catch (e) {
       if (!(e instanceof HomeError)) throw e;
       add(e instanceof OldSchemaError ? 'WARN' : 'FAIL', 'database', e.message);
@@ -73,11 +82,13 @@ export function doctor({ home, env = process.env, now = () => Date.now(), plugin
   // Upstream
   const cfg = (() => { try { return readConfig(paths); } catch { return undefined; } })();
   if (cfg === undefined) add('FAIL', 'config', `${paths.config} is not valid JSON`);
-  else if (!cfg) add('FAIL', 'config', `${paths.config} missing; run learnctl init`);
+  else if (!cfg) add('FAIL', 'config', `${paths.config} missing${elsewhere ? '' : '; run learnctl init'}`);
   else {
     add('PASS', 'config', `site=${cfg.site} lang=${cfg.lang} premium=${Boolean(cfg.premium)}`);
     const entry = cfg.upstream_entry;
-    if (!entry || !existsSync(entry)) add('FAIL', 'upstream', `entry ${entry || '(none)'} does not exist`);
+    // A simulation runs the mock judge of this version, whatever the configuration names.
+    if (simulation) add(existsSync(MOCK_UPSTREAM) ? 'PASS' : 'FAIL', 'upstream', `the mock judge at ${MOCK_UPSTREAM}`);
+    else if (!entry || !existsSync(entry)) add('FAIL', 'upstream', `entry ${entry || '(none)'} does not exist; to install the server: ${INSTALL_SERVER} (learn mode then finds it, unless another path is configured)`);
     else {
       let h = null;
       try { h = upstreamHash(entry); } catch (e) { add('FAIL', 'upstream', `cannot hash ${path.dirname(entry)}: ${e.message}`); }
@@ -113,6 +124,15 @@ export function doctor({ home, env = process.env, now = () => Date.now(), plugin
   else add('PASS', 'claude', `${cl.stdout.trim().split('\n')[0].slice(0, 120)} (${bin})`);
 
   return { lines, failed: lines.some((l) => l.level === 'FAIL') };
+}
+
+/** Kinds of transcript entries that Claude Code wrote and this version does not know (sources.js): a next release can sort them. */
+function kindsCheck(db, add) {
+  const kinds = unknownKinds(db);
+  const list = (l) => l.slice(0, 12).map((k) => `${k.where} ${k.name}`).join(', ') + (l.length > 12 ? ` and ${l.length - 12} more` : '');
+  const inside = kinds.filter((k) => k.conversation);
+  if (inside.length) add('WARN', 'transcript', `Claude Code wrote kinds of conversation entries that this version does not know: ${list(inside)}. In them only the solution itself counts as help; an update may sort them better`);
+  else add('PASS', 'transcript', kinds.length ? `new kinds of bookkeeping lines, which never count: ${list(kinds)}` : 'no unknown kinds of entries on record');
 }
 
 function dbChecks(db, { add, paths, now }) {

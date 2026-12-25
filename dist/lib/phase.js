@@ -14,7 +14,7 @@ export function allowedNext(ep, f = {}) {
   const close = (r) => `close_episode(reason=${r})`;
   const parkish = [close('parked'), close('timeout')];
   if (ep.format === 'check') {
-    if (ep.phase === 'PRESENTED') return ['record(kind=check_answer)', close('parked'), close('timeout')];
+    if (ep.phase === 'PRESENTED') return ['record(kind=check_answer)', 'reveal(episode_id, asked)', close('parked'), close('timeout')];
     if (ep.phase === 'ANSWERED') return ['record(kind=self_explanation)', 'record(kind=check_dispute)', close('answered')];
     return [];
   }
@@ -25,6 +25,7 @@ export function allowedNext(ep, f = {}) {
     case 'PRESENTED': {
       const r = ['record(kind=plan)', close('seen_before'), close('parked')];
       if (ep.mode === 'diagnostic') r.push(close('no_first_step'));
+      else r.splice(1, 0, 'request_hint(episode_id, asked)', 'reveal(episode_id, asked)');
       return r;
     }
     case 'ATTEMPTING': {
@@ -38,7 +39,7 @@ export function allowedNext(ep, f = {}) {
     case 'CONSOLIDATING': {
       const r = ['record(kind=self_explanation)'];
       if (f.hasSelfExplanation) r.push('record(kind=link)');
-      r.push('record(kind=restatement)', close('ac'));
+      r.push('record(kind=restatement)', 'reveal(episode_id, asked)', close('ac'));
       return r;
     }
     case 'REVEALED':

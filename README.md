@@ -1,173 +1,154 @@
 # leetcode-learn
 
-A LeetCode tutor for Claude Code that enforces a learning protocol instead of only describing it. You write and submit your own code. Hints come one rung at a time, and only when you ask. The tutor computes your progress from judged, attributed solves, so a good conversation never counts as one. Re-tests after a delay and unlabelled transfer problems decide what counts as learned, retained and transferable.
+English | [简体中文](README.zh-CN.md)
 
-The design is in [DESIGN.md](docs/DESIGN.md) and [KNOWLEDGE.md](docs/KNOWLEDGE.md); the code layout and module contracts are in [IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Claude Code 2.1.295 or later](https://img.shields.io/badge/Claude%20Code-%E2%89%A5%202.1.295-d97757) ![Node.js 22.13 or later](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-339933)
 
-## What runs where
+**A LeetCode tutor for Claude Code. You write the code, it helps when you ask, and days later it checks that you can still solve the problem alone.**
 
-- **`learnctl`** (`dist/learnctl.js`, also `bin/learnctl` while the plugin is enabled), the harness. It sets up the learner home, keeps the catalog, starts each strict study session, and finalizes sessions afterwards.
-- **The tutor MCP server** (`dist/tutor.js`) offers nine tools: plan, episodes, records, hints, run, submit, reveal, close, and hypotheses. It runs the upstream [jinzcdev/leetcode-mcp-server](https://github.com/jinzcdev/leetcode-mcp-server) as its own child process. The agent never reaches LeetCode directly.
-- **Hooks** (`dist/hook.js`) do four jobs:
-  - capture your messages verbatim, so that every hint, solution and stop can be checked against a sentence you typed (ask in any words);
-  - attest tutor calls;
-  - deny direct LeetCode tools;
-  - audit the assistant's turns for answer leaks, with deterministic rules and, unless you turn it off, a model judge (H6b).
-- **Skills** (`skills/`) hold the protocol text the model follows, plus four you type: `/leetcode-learn:learn` (learn mode on, or off with `stop`), `/leetcode-learn:report`, `/leetcode-learn:map` and `/leetcode-learn:doctor`.
+With Claude beside you, a problem can turn Accepted without telling you whether you could solve it alone. leetcode-learn records how much help each solve took, and brings the problem back.
 
-The plugin does nothing until a launch exists (INV-21). There are two kinds:
+It is for people who practise in Python and want to solve problems without help. So far, 44 array and string problems count towards progress.
 
-- **Learn mode** (in-session). Installed the standard way, the plugin stays inert until you type `/leetcode-learn:learn` as the first message of a fresh session. While learn mode is on, a hook denies every tool except `Read`, `Glob`, `Grep`, leetcode-learn's own skills, `ToolSearch` and the tutor's tools, and reads reach only `workspace/` and paths you name in your messages. From the moment learn mode starts until that conversation ends, other plugins' hooks (for example a memory plugin such as claude-mem) do not run in it and nothing from it is saved to memory; your other conversations are not affected. A new session or `/clear` gives you a normal conversation again. Your settings, CLAUDE.md and MCP servers still load; the plugin audits what they put into the conversation. This tier is enforced by hooks only, so its evidence is labelled `in_session` and reported apart.
-- **Strict mode** (`learnctl study`). An isolated session: the agent gets only `Read`, `Glob`, `Grep` and `Skill` plus the tutor, none of your settings or plugins load, and the learner state is denied by permission rules.
+> **You:** Trimmed Block Totals. Just give me the answer.
+>
+> **Tutor:** What would you try first, even a slow way? One line is enough, then I'll show it. […]
+>
+> **You:** No idea. Just show me the solution.
+>
+> *[The tutor shows the solution, explains it and asks one question about it. The learner answers.]*
+>
+> **Tutor:** […] I've closed this one. Since you saw the solution, it doesn't count as solved on your own, and it comes back in about a day to redo from a blank file. […]
 
-## Submitting and seeing the solution ask you first
+<sub>From a test session, cut where marked. The learner is simulated and the problem is one we wrote. The words are unedited.</sub>
 
-Every submission and every solution shows a confirmation box from Claude Code. Use a permission mode that can ask. In `dontAsk` mode, and in runs where nobody can answer, Claude Code refuses both. The box also appears in `bypassPermissions` mode.
+## What it does
 
-## Requirements
+In *learn mode*, which you switch on for one conversation, Claude is a tutor:
 
-- Node.js 22.13 or later. The code uses the built-in `node:sqlite` and has no npm dependencies.
-- Python 3.10 or later, for reading your solutions' structure (3.9 still runs the catalog validator, but code with newer syntax then earns no credit). learnctl picks the newest python3.14 to python3.10 it finds, or the one `LEARNCTL_PYTHON` names. Your code is parsed, never executed.
-- Claude Code 2.1.295 or later.
-- A local build of the upstream LeetCode MCP server (v1.4.0 or v1.5.x).
-- A LeetCode sign-in, saved by the Chrome sign-in below or by `learnctl auth set`.
+- **You write the code** in your own editor. Claude sends the saved file to LeetCode to run or submit, and cannot edit it.
+- **You get a hint when you ask for one**, in any words, with no waiting and no limit (except in the short checks). A new technique usually starts with a step outline or two solved examples of other problems; after that, you get one idea at a time.
+- **You get the solution when you ask for it,** after one short question at most and a confirmation box.
+- **Every solve is labelled** as done alone, with help, or after seeing the solution. Help is always allowed. A big hint or the solution brings the problem back sooner, and needing help again with a technique you had already learned can lower its level.
+- **Problems you did before are welcome.** Name one of the 194 it has, by title, number or link, and you get it with hints as usual. If it is one of the 44 that count, solving it alone counts, but not as a first-time solve. Looking again at one you solved costs nothing; if its re-test is due, it moves to tomorrow. In an open re-test it counts as a miss.
+- **A map** shows how far you are with each technique (type `/leetcode-learn:map` outside learn mode).
 
-## Install and use (learn mode)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.png">
+  <img src="docs/images/map-light.png" alt="Part of the map: techniques such as hashing, two pointers and sliding window, coloured by the level reached" width="760">
+</picture>
 
-1. Add the marketplace and install the plugin. In Claude Code:
+<sub>Part of the map, drawn by the plugin from made-up data.</sub>
 
-   ```text
-   /plugin marketplace add peterlololsss/leetcode-learn
-   /plugin install leetcode-learn@leetcode-learn
-   ```
+Built for leetcode.com and leetcode.cn ([what is not tested yet](#what-has-been-tested-and-what-has-not)), in English or Chinese.
 
-   From a shell instead: `claude plugin marketplace add peterlololsss/leetcode-learn`, then `claude plugin install leetcode-learn@leetcode-learn`. The marketplace file is `.claude-plugin/marketplace.json` at the repository root. To get a new release later, run `claude plugin update leetcode-learn@leetcode-learn`.
+## Why not just ask Claude?
 
-2. Set the plugin's options: run `/plugin`, open leetcode-learn on the **Installed** tab and choose **Configure options**.
-   - **Upstream LeetCode MCP server**: the `build/index.js` of your local build of the upstream server. Learn mode pins its tree hash the first time and refuses a changed tree.
-   - **LeetCode session cookie** (optional): used only when no sign-in is saved on this computer, for example without a keyring.
-   - **LeetCode site**, **Solution language**, **LeetCode Premium**.
-   - **Simulation**: try everything against the mock judge in `test/mock/`, with no upstream and no cookie. Simulation evidence is never study data.
+| | Claude on its own | In learn mode |
+|---|---|---|
+| Who writes the code | It can write your solution | It cannot edit files |
+| Did you solve it alone? | Not recorded | Recorded, from LeetCode's verdicts and the help you took |
+| Recognising the technique | You usually know the topic | Some problems come without a label |
+| Your other plugins and memory | All active | Other plugins' command hooks are off, and Claude Code's own memory is not written |
 
-3. Start a new session (or type `/clear`) and type, as your first message:
+If you only want a solution explained, plain Claude is better.
 
-   ```text
-   /leetcode-learn:learn
-   ```
+## Get started
 
-   Learn mode refuses to start once Claude has replied in the session, so nothing said or written earlier (for example code) can carry answers in. The first time, it creates your learner home in the plugin's data directory (`~/.claude/plugins/data/leetcode-learn-<marketplace>/`, or `$LEARN_HOME` when set) and applies the built-in core from its model review (the problem set and its approaches, checked by models and automated tests). It tells you where it put things; the full notes go to `setup-log.md` in that folder.
+### Look around first (no LeetCode account)
 
-4. Practise. You write and save each solution yourself, in your own editor, at `<learner home>/workspace/<episode_id>/solution.py`; the tutor names the exact path. Submits and reveals ask you to confirm.
-
-5. Leave learn mode with `/leetcode-learn:learn stop`, or end the session. Either closes the open episode and restores your tools.
-
-**After an update** your learning record is kept. If the new version stores it differently, the next start converts it, tells you so, and keeps a copy of the old one in `backups/` in your learner home. If learn mode was on during the update, that conversation tells you it is off now: type `/clear` and start it again. If you set up the twice-a-day reminder with version 0.2.0 or earlier, replace that entry with the one `learnctl init` now prints. The new entry keeps working after updates, once you have started learn mode in the new version.
-
-### Sign in again with Chrome
-
-LeetCode sign-ins expire. When yours does, a hook that runs before every Run and Submit (a `PreToolUse` hook) pauses the call and helps you sign in again in Chrome. You do not start it yourself, and you can keep working with the tutor in the meantime. It works for leetcode.com and leetcode.cn.
-
-**Set up Chrome once.** You need Chrome 144 or later. In Chrome, open `chrome://inspect/#remote-debugging` and turn on remote debugging. Other programs on your computer can then ask to connect to Chrome too, so click **Allow** only when you expect it.
-
-**When a Run or Submit is paused:**
-
-1. When Chrome asks to connect, click **Allow**.
-2. Sign in to LeetCode in the window that opens. If you are already signed in, leave the window open for a moment.
-3. Go back to Claude and ask for the Run or Submit again. The paused call is never sent for you, and Submit still asks you to confirm.
-
-The new sign-in is checked before it is saved, and you do not need to restart anything. The cookie is never shown to the model or written to a log.
-
-**If something goes wrong,** ask for the Run or Submit again. Every paused call shows a notice with the next step. If the last attempt failed, the notice says why, and a new attempt starts.
-
-- **A Run fails because your sign-in expired:** ask for it again. The hook pauses that one.
-- **The notice says macOS is blocking access to Chrome:** in **System Settings → Privacy & Security → Files & Folders**, turn on **Google Chrome** under **Claude Code** if you use the desktop app (it is a separate entry from **Claude**), or under your terminal.
-- **The notice says there is no keyring:** install `secret-tool` (package `libsecret-tools` on Debian and Ubuntu) and unlock your keyring. Or put the cookie in the plugin's **LeetCode session cookie** option and reload the plugin. Claude Code then keeps it in a file in your home folder.
-- **A Submit failed halfway:** check your submission history on LeetCode before you submit again.
-
-**Without Chrome's help.** Sign in to LeetCode in any browser and copy the value of the `LEETCODE_SESSION` cookie (in Chrome: **Developer Tools → Application → Cookies**). Copy the command from the notice, run it in a terminal, and paste the value there. The command looks like this:
+You need Claude Code 2.1.295 or later and Node.js 22.13 or later.
 
 ```bash
-node dist/learnctl.js auth refresh --request <id> --home "<learner home>"
+claude plugin install leetcode-learn --marketplace peterlololsss/leetcode-learn --config simulation=true
+claude
 ```
 
-What you paste is not displayed, and it is checked before it is saved. Treat the cookie like a password and never paste it into the chat. Add `--status` to see where the request is, or `--later` to put it off. A request ends about ten minutes after the last paused call; after that, ask for a Run to get a new one.
+Type `/leetcode-learn:learn` as the first message. Then name a problem, for example *Let's do Valid Parentheses*, because otherwise it opens with a placement problem, which you are meant to try alone.
 
-**To stop Chrome from opening by itself,** turn off **Open Chrome when LeetCode sign-in expires** in the plugin's options, or set `LEARN_BROWSER_RECONNECT=0` before you start Claude Code. The notice then shows the command instead.
+This look-around has 8 sample problems and a stand-in judge that **does not run your code and accepts every submission**. Its record is separate from your real one.
 
-Outside learn mode, `/leetcode-learn:report`, `/leetcode-learn:map` and `/leetcode-learn:doctor` run `learnctl` on the same learner home.
+### Real practice
 
-## Strict mode: `learnctl study`
-
-`learnctl study` launches an isolated session and is the mode the trial measured. It uses `~/.leetcode-learn` (or `$LEARN_HOME`), which is a different learner home from the plugin's data directory unless you point both at one folder with `LEARN_HOME`.
-
-1. Initialize your learner home, pointing it at the upstream server's `build/index.js`:
+1. Install Python 3.10 or later. The plugin uses it to recognise your approach.
+2. Install the plugin, unless you did so above:
 
    ```bash
-   node dist/learnctl.js init --upstream <path-to-leetcode-mcp-server>/build/index.js
+   claude plugin install leetcode-learn --marketplace peterlololsss/leetcode-learn
    ```
 
-2. Save your LeetCode cookie in this computer's credential store. The command asks for it and does not show it:
+3. Install the LeetCode connection, [jinzcdev/leetcode-mcp-server](https://github.com/jinzcdev/leetcode-mcp-server). The plugin finds it in this folder:
 
    ```bash
-   node dist/learnctl.js auth set
+   npm install --prefix ~/leetcode-mcp-server @jinzcdev/leetcode-mcp-server@1.5.1
    ```
 
-3. Choose the core: a small part of the catalog that models wrote and an independent model reviewed (`catalog/cores/`). `study` refuses to start until a core is chosen and its review covers its current rows; learn mode chooses the built-in core by itself the first time. [TRIAL.md](TRIAL.md) is the runbook for the whole trial.
+4. In Claude Code, open `/plugin` → **Installed** → leetcode-learn → **Configure options**. Choose your **LeetCode site** (`cn` for leetcode.cn), and turn **Simulation** off if it was on.
+5. Start a new session and type `/leetcode-learn:learn` as the first message. Write your code in the file it names, and leave with `/leetcode-learn:learn stop`.
+6. When LeetCode needs you to sign in, the plugin pauses the call and helps you do it in Chrome, which [needs one setting](docs/SETUP.md#sign-in-to-leetcode). The cookie is never shown to the model.
 
-   ```bash
-   node dist/learnctl.js core use --id arrays-strings
-   ```
+Your first sessions begin with up to two placement problems each, to find out where you start. If you ask for a hint or the solution there, the problem goes on as normal practice. Problems you already did on LeetCode are not used for this, so placement starts only after you have signed in and the plugin has read your list there. Until then you practise as usual. Naming a problem skips placement.
 
-   The rest of the catalog is not reviewed yet; only Tier 0 simulation (`study --simulation`) uses it.
+[Setup](docs/SETUP.md) covers options, [updates](docs/SETUP.md#update), which keep your record, and uninstalling, which deletes it unless you add `--keep-data`.
 
-4. Check the setup:
+## How it works
 
-   ```bash
-   node dist/learnctl.js doctor
-   ```
+Say you start on a problem tonight:
 
-5. Study:
+1. You say your first idea, even a slow one.
+2. You write the code, and ask for help or stop whenever you want.
+3. Claude runs your file on LeetCode when you ask. It submits only after you confirm: a submission is a real one on your account.
+4. If it fails, you first say what you think went wrong, and then you see the failing case.
+5. After Accepted come a few short questions about your solution, which you can skip.
+6. The problem returns in about two days, or in one after a big hint, the solution, or skipped questions. Each time it is due and you solve it alone, the gap grows, up to 60 days.
 
-   ```bash
-   node dist/learnctl.js study
-   ```
+On your map, a technique can reach three levels, and only judged submissions raise them:
 
-To try everything without LeetCode and without a reviewed core, run `node dist/learnctl.js study --simulation`. It uses the mock judge in `test/mock/`, and its evidence is never study data.
+- **learned:** two different problems solved alone, at least one of about Medium difficulty and at least one as a placement problem or a re-solve;
+- **retained:** solved alone again after at least 7 days, within the time limit (12, 21 or 30 minutes for Easy, Medium and Hard);
+- **transferable:** retained, plus two other unseen, unlabelled problems solved alone and in time, on two different days, before or after that. Few problems are kept for this, so [not every technique may get there yet](docs/LIMITS.md#what-you-can-practise).
 
-Outside a session:
-- `learnctl due` shows what is due;
-- `learnctl map` writes your personal map as one HTML file;
-- `learnctl finalize --sweep` closes sessions that ended abnormally;
-- `learnctl report` summarises the trial from the event log, and `--sample` draws tutor turns for human labelling;
-- `learnctl core list` shows the shipped cores and which one is applied.
+These rules are held by code, not only by a prompt. Hooks block Claude's editing tools and its direct access to LeetCode, and a small server on your computer sends your file there. Progress is computed from a log on your computer, so a good conversation never counts as a solve.
 
-## Tests
+## What has been tested, and what has not
 
-```bash
-node --test "test/**/*.test.js"
-```
+**Tested**
 
-The suites cover attribution, checks, the leak detector and its model judge (with a fake `claude`), text handling, MCP plumbing, the map, `learnctl`, the Chrome sign-in, and end-to-end episodes that drive the real tools and hook handlers against a fake judge.
+- More than 1,500 automated tests against a stand-in for LeetCode, with no failures on macOS, Linux and Windows.
+- Sessions with simulated learners, which are language models, to see how the tutor behaves.
+- The check that notices when the tutor gives an answer away. It caught at least 436 of 451 single-message leaks from our earlier test rounds, in four runs. Models wrote and labelled that data, and this version has not been tested on new data.
 
-They never touch your saved sign-in or your Chrome. Two tests in `test/auth/real.test.js` use the real credential store and a real headless Chrome, with fake values and a throwaway profile. They run only with `LEARN_REAL_STORE=1` and `LEARN_REAL_CHROME=1`.
+**Not tested**
 
-## Limits of v1
+- Whether people learn more with it than without. Nobody has measured that, and simulated learners cannot show it.
+- A complete practice session on the live LeetCode site. None has been run yet.
 
-- **Learn mode is the weaker tier.** A plugin cannot remove built-in tools, so learn mode denies them call by call from a hook, in a session that also loads your own settings, CLAUDE.md, memory and other plugins. Those can still put text in front of the model. If a hook cannot open the learner state (for example a locked database), the gate fails open for that call. `learnctl study` does not depend on hooks for any of this.
+## Limits
 
-- Approach attribution reads Python only. Other languages are recorded as `UNKNOWN` and earn no credit.
-- **The leak audit relies on a model judge.**
-  - Learn mode and `study` use the H6b judge unless you turn it off. Each assistant turn it covers becomes one Haiku call through `claude -p`, billed like any other Claude Code request (about USD 0.0005 at API prices).
-  - A failed call falls back to the deterministic rules for that turn.
-  - To turn the judge off, set `"leak_judge": false` in `~/.leetcode-learn/config.json`. A turn that only reads like a solution then counts as one, unchecked. The rules alone catch about two thirds of complete-solution leaks (0.685 in Tier 0 round 5, against a 0.95 target). From rung 3, and in checks, the rules leave most decisions to the judge.
-  - A solution that the tutor gives away in pieces, over several messages, is not caught: the problem then counts as solved on your own. A later re-test shows whether you can solve it alone; failing it can lower your level, but the first solve stays in your record.
-  - Some other help goes unrecorded too, for example a key idea volunteered without its name. The cases are listed in DESIGN §3.4.1, "Known limits".
-- **Component tests (Tier 0 rounds 2 to 5).** On fresh sealed test sets, attribution was 2.0% wrong (round 3; target ≤ 5%). With the judge, the audit caught 0.969 of complete-solution leaks at precision 0.918 (round 5; targets ≥ 0.95 at ≥ 0.8).
-  - A renamed copy of the open problem, presented as a "related problem", can pass as an allowed isomorphic example.
-  - Models wrote and labelled that test data, so the leak audit's output is not study evidence until a human two-rater set confirms it.
-  - See `../eval/tier0/README.md`.
-- **Teaching content is curated only for the trial core.** The core's 16 techniques carry 50 worked examples, and each of its items has its own rung-1 hint. The core was reviewed by models, not by a person; its known limits are in `catalog/cores/reviews/arrays-strings.json`.
-  - Elsewhere, an e0 = 4 entry scaffold falls back to the subgoal skeleton.
-  - Rung 1 uses LeetCode's first hint only if it passes the rung-1 rule (no structure name, step, complexity or image), and otherwise a fixed prompt.
-- Ability estimates (θ/δ) run in shadow mode; they never drive planning in v1.
-- Governed skill self-update, study export and purge are not implemented yet.
+- It opens 194 problems, not all of LeetCode. In real practice only 44 of them earn progress: the reviewed set on arrays and strings, covering hashing, two pointers, sliding window, prefix sums, binary search and stacks.
+- Only Python solutions count towards progress, and only when the plugin recognises the approach. Other languages run and submit, but do not count.
+- Models wrote and checked the hints and examples, and no person has reviewed them.
+- An answer given away in pieces, over several messages, is not noticed; the later re-solve is what checks it.
+- Code from elsewhere counts as your own unless you say so, and in a few cases even then.
+- Learn mode is held by hooks inside your normal session. [Strict mode](docs/STRICT-MODE.md) is isolated.
+- It uses your Claude plan. Use Sonnet or a stronger model as the tutor; Haiku misses the rules more often. While you work on a problem, a small Haiku call checks each tutor reply (about USD 0.0005 at API prices; you can turn it off). The installed plugin adds about 1,300 tokens to every Claude Code session.
+
+The rest, with measurements: [Limits](docs/LIMITS.md).
+
+## Documentation
+
+- [Setup and sign-in](docs/SETUP.md): options, updates, where your data is
+- [Strict mode](docs/STRICT-MODE.md): isolated sessions and the `learnctl` commands
+- [Limits and measurements](docs/LIMITS.md): what goes wrong, with numbers
+- [Design](docs/DESIGN.md): the rules and their reasons
+- [Knowledge base and map](docs/KNOWLEDGE.md): problems, techniques, and what counts as learned
+- [Implementation](docs/IMPLEMENTATION.md): code layout and test status
+- [Two-week trial](TRIAL.md): a runbook for one learner
+
+## Contributing
+
+Issues are welcome in English or Chinese, above all about hints that gave too much away, correct solutions without credit, and setup steps that failed. Tests: `node --test "test/**/*.test.js"`.
+
+## License
+
+[MIT](LICENSE)

@@ -1,7 +1,7 @@
 // In-session learn mode: the plugin installed the standard way, switched on inside a normal Claude Code session by
 // the learner's own `/leetcode-learn:learn`. This module holds the pure parts: the learn command, the fresh-session
 // rule, the capability gate's allow/deny table and the plugin options. Hooks (hooks.js) and learnctl call them.
-import { readFileSync, existsSync, realpathSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
@@ -72,11 +72,51 @@ export function transcriptHasAssistantTurns(file) {
 const unset = (v) => v === undefined || v === null || String(v).trim() === '' || String(v).includes('${');
 const truthy = (v) => !unset(v) && ['1', 'true', 'yes', 'on'].includes(String(v).trim().toLowerCase());
 
+const PLUGIN = 'leetcode-learn';
+/**
+ * The folder in Claude Code's `plugins/data` that a path names, or null for a path elsewhere. Either separator, in any
+ * letter case, on every system.
+ */
+const dataFolder = (dir) => /(?:^|[\\/])plugins[\\/]+data[\\/]+([^\\/]+)[\\/]*$/i.exec(path.normalize(dir))?.[1] ?? null;
+const othersData = (dir) => { const name = dataFolder(dir); return name !== null && !name.toLowerCase().startsWith(PLUGIN); };
+
+/**
+ * This plugin's own data folder as Claude Code passes it ($CLAUDE_PLUGIN_DATA), or null. In a shell inside Claude Code
+ * the variable can hold another plugin's folder, for example when that plugin's hook exports it: that one is never used.
+ */
+export const ownPluginData = (env = process.env) => (unset(env.CLAUDE_PLUGIN_DATA) || othersData(env.CLAUDE_PLUGIN_DATA) ? null : env.CLAUDE_PLUGIN_DATA);
+
+/**
+ * Folders of other plugins that look like a learner's home. 0.3.0 could keep the record in one (see ownPluginData), and a
+ * marketplace may list this plugin under another name. Only their names are read; nothing in them is opened.
+ */
+export function recordsElsewhere(env = process.env) {
+  const user = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
+  const roots = [path.join(env.CLAUDE_CONFIG_DIR || path.join(user, '.claude'), 'plugins', 'data')];
+  if (!unset(env.CLAUDE_PLUGIN_DATA) && dataFolder(env.CLAUDE_PLUGIN_DATA) !== null) roots.unshift(path.dirname(path.resolve(env.CLAUDE_PLUGIN_DATA)));
+  return [...new Set(roots)].flatMap((root) => { try { return readdirSync(root).map((name) => path.join(root, name)); } catch { return []; } })
+    .filter((dir) => othersData(dir) && existsSync(path.join(dir, 'state.db')) && existsSync(path.join(dir, 'workspace')));
+}
+
+/** One sentence about them, or null. Only for the default home: one that the learner chose is where they want it. */
+export function elsewhereText(env = process.env) {
+  const dirs = env.LEARN_HOME ? [] : recordsElsewhere(env);
+  return dirs.length ? `another plugin's folder holds what may be your record from an earlier version: ${dirs.join(', ')}. It was not opened or changed. To use it, set LEARN_HOME to that folder` : null;
+}
+
+/** Were this environment's CLAUDE_PLUGIN_* variables set for another plugin? Then its options are not this plugin's. */
+export function ofOtherPlugin(env = process.env) {
+  if (!unset(env.CLAUDE_PLUGIN_DATA)) return othersData(env.CLAUDE_PLUGIN_DATA);
+  if (unset(env.CLAUDE_PLUGIN_ROOT)) return false;
+  try { return JSON.parse(readFileSync(path.join(env.CLAUDE_PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).name !== PLUGIN; } catch { return false; }
+}
+
 /**
  * The plugin's userConfig values as hooks see them (CLAUDE_PLUGIN_OPTION_<KEY>). The cookie is deliberately not
  * read here: it reaches only the tutor, through .mcp.json.
  */
 export function pluginOptions(env = process.env) {
+  if (ofOtherPlugin(env)) return { upstream_entry: null, site: null, lang: null, premium: false, simulation: simulationOn(env) };
   const o = (k) => (unset(env[`CLAUDE_PLUGIN_OPTION_${k}`]) ? null : String(env[`CLAUDE_PLUGIN_OPTION_${k}`]).trim());
   return {
     upstream_entry: o('UPSTREAM_ENTRY'),
@@ -89,7 +129,7 @@ export function pluginOptions(env = process.env) {
 
 /** Tier 0 simulation in plugin mode: the `simulation` option (hooks or the tutor's env) or LEARN_SIMULATION=1. */
 export function simulationOn(env = process.env) {
-  return env.LEARN_SIMULATION === '1' || truthy(env.CLAUDE_PLUGIN_OPTION_SIMULATION) || truthy(env.TUTOR_SIMULATION);
+  return env.LEARN_SIMULATION === '1' || (truthy(env.CLAUDE_PLUGIN_OPTION_SIMULATION) && !ofOtherPlugin(env)) || truthy(env.TUTOR_SIMULATION);
 }
 
 /** A value from the tutor's .mcp.json env, or null when the option is not set. */
@@ -143,17 +183,16 @@ export function readTargets(tool, input = {}, cwd) {
 /**
  * The learner state a read must not reach: everything under the learner home except workspace/ (state.db, run/,
  * backups/, logs/, map/, config.json, params.json), as learner-session-settings.json denies it
- * in isolated sessions. A search root that contains the home would walk into it, so it is refused too.
+ * in isolated sessions. A search root that contains the home would walk into it, so it is refused too. `homes` are all
+ * the homes to protect: the real one and the simulation's, whichever this session uses.
  * @returns {string|null} why the read is refused, or null
  */
-export function protectedReadReason(tool, input, { home, cwd }) {
-  const homes = [...new Set([path.resolve(home), real(home)])];
+export function protectedReadReason(tool, input, { home, homes: all = [home], cwd }) {
+  const homes = [...new Set(all.flatMap((h) => [path.resolve(h), real(h)]))];
   const { paths, roots } = readTargets(tool, input, cwd);
   for (const raw of [...paths, ...roots]) {
     for (const p of [...new Set([raw, real(raw)])]) {
-      for (const h of homes) {
-        if (inside(p, h) && !inside(p, path.join(h, 'workspace'))) return 'the learner state (outside workspace/) is not readable in learn mode';
-      }
+      if (homes.some((h) => inside(p, h)) && !homes.some((h) => inside(p, path.join(h, 'workspace')))) return 'the learner state (outside workspace/) is not readable in learn mode';
     }
   }
   for (const raw of roots) {
@@ -197,15 +236,15 @@ function pathTokens(text) {
 /**
  * Files and folders the learner named in their own prompts of this conversation (transcript user text, not tool
  * results, skill bodies or hook context), as real paths that exist. Learn-mode reads may reach these besides the
- * workspace. A name that is the filesystem root, the user's home, or holds the learner home is ignored.
+ * workspace. A name that is the filesystem root, the user's home, or holds a learner home is ignored.
  * @returns {string[]}
  */
-export function learnerNamedPaths(transcriptPath, { cwd, home } = {}) {
+export function learnerNamedPaths(transcriptPath, { cwd, home, homes = home ? [home] : [] } = {}) {
   if (!transcriptPath || !existsSync(transcriptPath)) return [];
   let text;
   try { text = readFileSync(transcriptPath, 'utf8'); } catch { return []; }
   const named = new Set();
-  const learnerHome = home ? real(home) : null;
+  const learnerHomes = homes.map(real);
   for (const line of text.split('\n')) {
     if (!line.includes('"user"')) continue;
     let o;
@@ -218,7 +257,7 @@ export function learnerNamedPaths(transcriptPath, { cwd, home } = {}) {
         const p = expand(tok, cwd);
         if (!existsSync(p)) continue;
         const r = real(p);
-        if (r === path.parse(r).root || r === real(os.homedir()) || (learnerHome && inside(learnerHome, r))) continue;
+        if (r === path.parse(r).root || r === real(os.homedir()) || learnerHomes.some((h) => inside(h, r))) continue;
         named.add(r);
       }
     }
@@ -297,7 +336,7 @@ function ownSkill(toolInput) {
  * `allow`: a read of the learner's workspace, which needs no question.
  * @returns {{deny: false, allow?: true}|{deny: true, reason: string, guard: string}}
  */
-export function gateDecision(toolName, toolInput, { home, cwd, named }) {
+export function gateDecision(toolName, toolInput, { home, homes, cwd, named }) {
   const tool = String(toolName || '');
   if (TUTOR_TOOL.test(tool)) return { deny: false };
   if (tool === 'AskUserQuestion') {
@@ -311,7 +350,7 @@ export function gateDecision(toolName, toolInput, { home, cwd, named }) {
     return { deny: true, guard: 'learn_mode_skill', reason: `leetcode-learn learn mode: only leetcode-learn's own skills load while learn mode is on. ${STOP_HINT}` };
   }
   if (READ_TOOLS.has(tool)) {
-    const why = protectedReadReason(tool, toolInput || {}, { home, cwd }) || (named ? outsideReadScopeReason(tool, toolInput || {}, { home, cwd, named }) : null);
+    const why = protectedReadReason(tool, toolInput || {}, { home, homes, cwd }) || (named ? outsideReadScopeReason(tool, toolInput || {}, { home, cwd, named }) : null);
     if (why) return { deny: true, guard: 'learn_mode_read', reason: `leetcode-learn learn mode: ${why}. ${STOP_HINT}` };
     if (insideWorkspace(tool, toolInput || {}, home)) return { deny: false, allow: true };
   }

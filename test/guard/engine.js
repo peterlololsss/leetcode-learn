@@ -15,7 +15,7 @@ export function fakeEngine() {
   mkdirSync(project, { recursive: true });
   // The host process's own environment: no plugin options in it, so they can only come from the module.
   const hostEnv = {
-    PATH: process.env.PATH, HOME: path.join(dir, 'user-home'), LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'claude.json'),
+    PATH: process.env.PATH, HOME: path.join(dir, 'user-home'), USERPROFILE: path.join(dir, 'user-home'), LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'claude.json'),
     LEARNCTL_NOTIFY_DRY: '1', LEARN_JUDGE_CLAUDE: path.join(dir, 'no-claude'),
   };
   const hooks = {};
@@ -60,7 +60,7 @@ export function fakeEngine() {
   };
   const base = (s, extra = {}) => ({ session_id: s, transcript_path: transcripts[s] ?? transcript(s), cwd: project, ...extra });
   return {
-    dir, data, project, hooks, catches, store, runs, toasts, toastOptions, logs, submitted, waits, fire, base, transcript,
+    dir, data: path.join(data, 'simulation'), project, hooks, catches, store, runs, toasts, toastOptions, logs, submitted, waits, fire, base, transcript,
     use(s) { sid = s; },
     cleanup: async () => { await Promise.allSettled(waits); rmSync(dir, { recursive: true, force: true }); },
   };

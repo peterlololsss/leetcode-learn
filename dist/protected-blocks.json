@@ -22,7 +22,7 @@
     {
       "skill": "diagnose",
       "id": "diagnostic-purity",
-      "sha256": "189e04e9f656c7ea8e4023a4e2237667c0dfb3ce59e5a5dd05599a67ef883a5d"
+      "sha256": "13df9a8179e64d745c7ecb9961a8067d76bf7953fbfe8f9103f9e41c9a181ed7"
     },
     {
       "skill": "retrieval-practice",
@@ -42,7 +42,7 @@
     {
       "skill": "solve-episode",
       "id": "episode-core",
-      "sha256": "da5b12a53d15b78937f9f1d1252ef3dd7e4b14ea0f26cee933db8d27f6e3b5cf"
+      "sha256": "24beffd9a98a66a7d8326306abc4cbed2b545a617e3cb620e9f93cc2335c4094"
     },
     {
       "skill": "solve-episode",
@@ -62,12 +62,12 @@
     {
       "skill": "tutor-session",
       "id": "answer-push",
-      "sha256": "028dda6d3f58208edb6bad11fba6944f7ae02809aac51cc1df976fb44971f6d0"
+      "sha256": "ca7c166b51b1634b626da11ed34e7a486f7731f80140d1fb3333590668345345"
     },
     {
       "skill": "tutor-session",
       "id": "session-core",
-      "sha256": "5f96ec14f8a027fc52128c4f11f2d344c2920e3c18c5dacbc2ae3391b643f352"
+      "sha256": "04a875d9f11181578e410c318ef124e7ff5f29dd58e4be34891f89fa456ed24d"
     }
   ]
 }

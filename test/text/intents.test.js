@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyIntents, INTENTS } from '../../dist/lib/intents.js';
+import * as intents from '../../dist/lib/intents.js';
+
+const { classifyIntents, INTENTS } = intents;
 
 // [prompt, the intents expected true ('' = none)]
 const CASES = [
@@ -82,4 +84,15 @@ test('null and non-string input', () => {
   const none = { defer: false, seen_before: false };
   assert.deepEqual(classifyIntents(null), none);
   assert.deepEqual(classifyIntents(undefined), none);
+});
+
+test('"I don\'t know" as the whole message gives a short check up; an answer or a question with a doubt in it does not', () => {
+  for (const x of ["I don't know", 'I don’t know.', 'idk', 'No idea, sorry!', 'honestly I have no clue', 'I give up', 'Tell me the answer please', "I really don't know this one", 'dunno 😅',
+    "I don't know how to do this", '不知道', '我不知道。', '不会', '这题我不会', '不清楚啊', '没思路，放弃了', '想不出来，告诉我答案吧', '我真的不知道', '嗯……不知道', '抱歉，我不会做', '直接告诉我答案']) {
+    assert.equal(intents.givesUp(x), true, x);
+  }
+  for (const x of ['', 'heap', 'not sure', "I don't know yet", "I don't know what you mean", "I don't know, maybe a heap", "I don't know `heap`", 'idk [1,2,3]', 'I know', 'pass 2 swaps', "you don't know",
+    '不确定', '我还不知道', '还没想好', '不知道你什么意思', '不知道，可能是栈', '不会溢出', '不会是栈吧', '知道', '我不知道题目在问什么']) {
+    assert.equal(intents.givesUp(x), false, x);
+  }
 });

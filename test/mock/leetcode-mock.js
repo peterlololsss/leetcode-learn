@@ -14,7 +14,8 @@
 // Environment:
 //   MOCK_SIGNED_IN=0        get_user_status reports signed out
 //   MOCK_NO_AUTH=1          auth tools are not registered (as when upstream's CSRF fetch fails)
-//   MOCK_PROGRESS_JSON      JSON array returned by get_problem_progress (default [])
+//   MOCK_PROGRESS_JSON      JSON array returned by get_problem_progress (default []), rows as leetcode.com gives them:
+//                           {titleSlug, questionStatus: 'SOLVED', lastResult: 'AC', lastSubmittedAt: 'YYYY-MM-DDTHH:MM:SS+00:00', numSubmitted}
 //   MOCK_LOG=<file>         append one JSON line per call; code is logged as length + sha256 only
 
 import { appendFileSync } from 'node:fs';

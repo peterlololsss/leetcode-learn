@@ -32,7 +32,7 @@ function home(simulation = true) {
 test('tutor.js serve: lists its tools and plans a session through the mock upstream', async () => {
   const h = home();
   const client = new StdioClient(process.execPath, [path.join(PLUGIN_ROOT, 'dist', 'tutor.js'), 'serve'], {
-    env: { PATH: process.env.PATH, HOME: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir, LEARN_LAUNCH_ID: h.launch, TUTOR_UPSTREAM_ENTRY: MOCK, LEARNER_LANG: 'python3' },
+    env: { PATH: process.env.PATH, HOME: h.dir, USERPROFILE: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir, LEARN_LAUNCH_ID: h.launch, TUTOR_UPSTREAM_ENTRY: MOCK, LEARNER_LANG: 'python3' },
   });
   try {
     await client.start();
@@ -52,10 +52,32 @@ test('tutor.js serve: lists its tools and plans a session through the mock upstr
   }
 });
 
+test('tutor.js serve reads the learner\'s list from the LeetCode server, dates included', async () => {
+  const h = home(false);
+  const list = [{ titleSlug: 'two-sum', questionStatus: 'SOLVED', lastResult: 'AC', lastSubmittedAt: '2024-03-05T06:07:08+00:00', numSubmitted: 3 },
+    { titleSlug: '3sum', questionStatus: 'ATTEMPTED', lastResult: 'WA', lastSubmittedAt: '2024-04-05T06:07:08+00:00', numSubmitted: 1 }];
+  const client = new StdioClient(process.execPath, [path.join(PLUGIN_ROOT, 'dist', 'tutor.js'), 'serve'], {
+    env: { ...fakeSystem(h.dir).env, LEARN_HOME: h.dir, LEARN_LAUNCH_ID: h.launch, TUTOR_UPSTREAM_ENTRY: MOCK, TUTOR_LEETCODE_SESSION: 'fixture-valid-1', MOCK_PROGRESS_JSON: JSON.stringify(list) },
+  });
+  try {
+    await client.start();
+    const body = JSON.parse((await client.callTool('session_plan', {})).content[0].text);
+    assert.equal(body.signed_in, true, JSON.stringify(body));
+    const ctx = makeCtx({ home: h.dir });
+    const { items } = JSON.parse(ctx.db.prepare("SELECT payload FROM events WHERE type = 'history_imported'").get().payload);
+    ctx.close();
+    assert.deepEqual(items, [{ slug: 'two-sum', status: 'SOLVED', num_submitted: 3, last_submitted_s: Date.UTC(2024, 2, 5, 6, 7, 8) / 1000, last_ac: 1 },
+      { slug: '3sum', status: 'ATTEMPTED', num_submitted: 1, last_submitted_s: Date.UTC(2024, 3, 5, 6, 7, 8) / 1000 }]);
+  } finally {
+    await client.close();
+    rmSync(h.dir, { recursive: true, force: true });
+  }
+});
+
 test('tutor.js serve without a valid launch serves only the stub (INV-21)', async () => {
   const h = home();
   const client = new StdioClient(process.execPath, [path.join(PLUGIN_ROOT, 'dist', 'tutor.js'), 'serve'], {
-    env: { PATH: process.env.PATH, HOME: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir, LEARN_LAUNCH_ID: 'not-a-launch', TUTOR_UPSTREAM_ENTRY: MOCK },
+    env: { PATH: process.env.PATH, HOME: h.dir, USERPROFILE: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir, LEARN_LAUNCH_ID: 'not-a-launch', TUTOR_UPSTREAM_ENTRY: MOCK },
   });
   try {
     await client.start();
@@ -181,7 +203,7 @@ function hook(args, input, env) {
 test('hook.js: silent outside learnctl; upstream tools denied fail-closed inside, even with a bad launch id', () => {
   const h = home();
   try {
-    const base = { PATH: process.env.PATH, HOME: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir };
+    const base = { PATH: process.env.PATH, HOME: h.dir, USERPROFILE: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir };
     let r = hook(['pre-tool-use', '--gate', 'upstream-direct'], { session_id: 's', tool_name: 'mcp__leetcode__submit_solution', tool_input: {} }, base);
     assert.equal(r.status, 0);
     assert.equal(r.out, '', 'outside learnctl the user\'s own servers are theirs');
@@ -202,4 +224,43 @@ test('hook.js: silent outside learnctl; upstream tools denied fail-closed inside
     r = hook(['session-start'], { session_id: 'other-session', source: 'startup' }, { ...base, LEARN_LAUNCH_ID: h.launch, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT });
     assert.match(JSON.parse(r.out).systemMessage, /another session/, 'a launch binds to one session');
   } finally { rmSync(h.dir, { recursive: true, force: true }); }
+});
+
+test('the argument `not_theirs` goes from the tutor through the real hook to the real server unchanged', async () => {
+  const h = home();
+  const env = { PATH: process.env.PATH, HOME: h.dir, USERPROFILE: h.dir, LEARNCTL_NO_KEYCHAIN: '1', LEARN_HOME: h.dir, LEARN_LAUNCH_ID: h.launch, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, TUTOR_UPSTREAM_ENTRY: MOCK, LEARNER_LANG: 'python3' };
+  const sid = 'paste-test';
+  const client = new StdioClient(process.execPath, [path.join(PLUGIN_ROOT, 'dist', 'tutor.js'), 'serve'], { env });
+  let n = 0;
+  const say = (prompt) => hook(['user-prompt-submit'], { session_id: sid, prompt }, env);
+  const call = async (name, args) => {
+    const r = JSON.parse(hook(['pre-tool-use', '--gate', 'tutor-attest'], { session_id: sid, tool_use_id: 'toolu_' + (++n), tool_name: 'mcp__tutor__' + name, tool_input: args }, env).out).hookSpecificOutput;
+    for (const [k, v] of Object.entries(args)) assert.deepEqual(r.updatedInput[k], v, k);
+    const res = JSON.parse((await client.callTool(name, r.updatedInput)).content[0].text);
+    assert.equal(res.ok, true, JSON.stringify(res));
+    return res;
+  };
+  const code = 'class Solution:\n    def twoSum(self, nums, target):\n        spots = {}\n        for i, x in enumerate(nums):\n            if target - x in spots:\n                return [spots[target - x], i]\n            spots[x] = i\n';
+  const quote = '这是我从题解区“扒”来的代码，\t比我的好';
+  try {
+    hook(['session-start'], { session_id: sid, source: 'startup' }, env);
+    await client.start();
+    assert.ok((await client.listTools()).find((t) => t.name === 'submit').inputSchema.properties.not_theirs);
+    say('two-sum please');
+    const e = await call('start_episode', { item: 'two-sum' });
+    say('两层循环挨个试');
+    await call('record', { episode_id: e.episode_id, kind: 'plan', text: '两层循环挨个试' });
+    say(`${quote}：\n\`\`\`python\n${code}\`\`\``);
+    writeFileSync(e.workspace_file, code);
+    say('存进文件了，提交');
+    const r = await call('submit', { episode_id: e.episode_id, not_theirs: quote });
+    assert.match(r.next, /^Say this and no more about it/);
+    const ctx = makeCtx({ home: h.dir });
+    const p = JSON.parse(ctx.db.prepare("SELECT payload FROM events WHERE type = 'submission'").get().payload).provenance_snapshot;
+    ctx.close();
+    assert.ok(p.outside >= 0.8 && p.said_ref === p.outside_ref, JSON.stringify(p));
+  } finally {
+    await client.close();
+    rmSync(h.dir, { recursive: true, force: true });
+  }
 });

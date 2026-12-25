@@ -37,7 +37,7 @@ test('the learner reads it once, with their next message', async () => {
 
 test('when no claude is found at all, learn mode says so as it starts, unless the judge is turned off', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'll-no-claude-'));
-  const env = { PATH: path.join(dir, 'empty'), HOME: dir, LEARN_HOME: path.join(dir, 'home'), CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'c.json'), CLAUDE_PLUGIN_OPTION_SIMULATION: 'true' };
+  const env = { PATH: path.join(dir, 'empty'), HOME: dir, USERPROFILE: dir, LEARN_HOME: path.join(dir, 'home'), CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, LEARNCTL_NO_KEYCHAIN: '1', LEARNCTL_CLAUDE_JSON: path.join(dir, 'c.json'), CLAUDE_PLUGIN_OPTION_SIMULATION: 'true' };
   const type = (sid, prompt, extra = {}) => JSON.parse(spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'dist', 'hook.js'), 'user-prompt-submit'], { input: JSON.stringify({ session_id: sid, prompt }), env: { ...env, ...extra }, encoding: 'utf8' }).stdout);
   try {
     assert.ok(type('s1', '/leetcode-learn:learn').systemMessage.includes(JUDGE_OFF));

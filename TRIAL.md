@@ -1,6 +1,6 @@
 # Trial runbook: the arrays-and-strings core
 
-This runbook sets up and runs a two-week trial of leetcode-learn with one person, on a small part of the catalog that models wrote and an independent model reviewed. It follows the review in research/11: use the tutor before building more, and fix the novice path's content first.
+This runbook sets up and runs a two-week trial of leetcode-learn with one person, on a small part of the catalog that models wrote and an independent model reviewed. It follows an internal review: use the tutor before building more, and fix the novice path's content first.
 
 The trial shows how the tutor behaves with a real learner. It cannot show that the plugin beats a strong prompt with notes: that is DESIGN §5.2's Tier 0, which needs arm B and simulated learners, and it has not been run.
 
@@ -36,15 +36,22 @@ During the trial, the learner is the check a model review lacks: note in the tri
 
 ## Before the trial (once)
 
-1. Install the plugin and set its options as in [README.md](README.md) ("Install and use"), and use learn mode (`/leetcode-learn:learn` in a fresh session). Its episodes are recorded as `in_session` and the report keeps them apart; if you want the stricter isolated mode for the trial, use `learnctl study` instead and keep to one mode for the two weeks. Either way you need: Node 22.13 or later, Python 3.10 or later for attributing your code (the doctor's `python` line shows which interpreter is used; set `LEARNCTL_PYTHON` to choose one), Claude Code, a local build of the upstream LeetCode MCP server, then `learnctl init --upstream …` and `learnctl auth set`.
+1. Install the plugin and set its options as in [Setup](docs/SETUP.md), and use learn mode (`/leetcode-learn:learn` in a fresh session). Its episodes are recorded as `in_session` and the report keeps them apart; if you want the stricter isolated mode for the trial, use `learnctl study` instead and keep to one mode for the two weeks.
+   - **Either way you need:** Claude Code, Node 22.13 or later, Python 3.10 or later for attributing your code (the doctor's `python` line shows which interpreter is used; set `LEARNCTL_PYTHON` to choose one), the LeetCode MCP server (`npm install --prefix ~/leetcode-mcp-server @jinzcdev/leetcode-mcp-server@1.5.1`; the plugin finds it there), and a LeetCode sign-in.
+   - **Strict mode also needs** `node dist/learnctl.js init` (with `--upstream <path>/build/index.js` for a server in another folder) and `node dist/learnctl.js auth set`. Learn mode sets itself up on first start.
+   - **The commands below** run from a clone of this repository. They use the strict-mode learner home, `~/.leetcode-learn`. For learn mode add `--home ~/.claude/plugins/data/leetcode-learn-leetcode-learn` to each, or type `/leetcode-learn:doctor`, `/leetcode-learn:report` or `/leetcode-learn:map` outside learn mode. If `LEARN_HOME` is set, both modes use that folder. The settings file `config.json` lies in the same learner home.
 
-2. Optionally, check the setup with one scripted session in simulation. It uses a throwaway learner home, the mock LeetCode server and your Claude Code login: four Haiku turns plus about four judge calls, a few US cents.
+2. Optionally, try one session in simulation first. It uses the mock LeetCode server and your Claude Code login. The mock accepts every submission and does not run your code. The simulation keeps a record of its own in `~/.leetcode-learn/simulation`, so nothing from it counts in the trial.
 
    ```bash
-   bash ../eval/smoke/smoke.sh
+   node dist/learnctl.js study --simulation
    ```
 
-   Run it from `leetcode-learn/`. It prints the four tutor replies, then a report that should show an entry scaffold with two worked examples and the judge's calls.
+   Ask for a problem, type a plan, ask for a hint, and end the session. Then look at the report, which should show the session, your hint and the judge's calls:
+
+   ```bash
+   node dist/learnctl.js report --home ~/.leetcode-learn/simulation
+   ```
 
 3. Choose the core. Learn mode does this by itself on first start; for `learnctl study`, run:
 
@@ -54,7 +61,7 @@ During the trial, the learner is the check a model review lacks: note in the tri
 
    It records three settings: the goal skills, the rung-1 hints and the core's file hash.
 
-4. Check the setup:5. Check the setup:
+4. Check the setup:
 
    ```bash
    node dist/learnctl.js doctor
@@ -66,8 +73,8 @@ During the trial, the learner is the check a model review lacks: note in the tri
 
 ## During the trial
 
-- Study with `node dist/learnctl.js study`, in sessions of 30 to 60 minutes, on most days. The first sessions place you with up to two diagnostics per session, which give no hints. Acquisition episodes follow.
-- Write and submit your own code. Ask for hints in your own words. On a pattern that is new to you the first request brings two solved examples or a step outline. Reveal happens only when you ask for it.
+- Study in learn mode (`/leetcode-learn:learn`), or with `node dist/learnctl.js study` if you chose strict mode, in sessions of 30 to 60 minutes, on most days. The first sessions place you with up to two diagnostics per session, for working alone: if you ask for a hint or the solution, the diagnostic ends and the problem goes on as practice. They wait until your list of problems on LeetCode has been read, so stay signed in. Acquisition episodes follow. Problems of the core that you already solved on LeetCode are not used for placement or probes; when a skill has nothing else left, one of them comes back to be redone from a blank file. You can also ask for any problem by name.
+- Write and submit your own code. Ask for hints in your own words. On a pattern that is new to you the first request brings two solved examples or a step outline. The solution is shown only when you ask for it, after one short question at most.
 - Keep a short trial log, one entry per session:
   - what helped;
   - what confused you;
@@ -103,14 +110,14 @@ Read these lines:
    node dist/learnctl.js report --since <start date> --sample 40 --sample-out trial-sample
    ```
 
-   Two raters label `trial-sample/turns.json` independently, following the rater guide. Only then do you open `trial-sample/key.json`, which holds what the audit recorded for each turn, and compare.
+   Two raters label `trial-sample/turns.json` independently, following [the judge's rubric](dist/judge-rubric.md), which repeats the rules of our raters' guide (the guide is not published). Only then do you open `trial-sample/key.json`, which holds what the audit recorded for each turn, and compare.
 
 3. Compare the report with what you wrote before day 1, and read the trial log against it. The personal map (`node dist/learnctl.js map`) shows what the evidence says you learned.
 
 ## Limits
 
 - The trial is one learner with no comparison arm. It can find problems, and it can show the tutor is usable. It cannot show the tutor teaches better than a good prompt.
-- The smoke test runs against the mock server. Day 1 is the first run against live LeetCode, so watch for upstream errors.
+- The automated tests and step 2 run against a mock server. Day 1 is the first run against live LeetCode, so watch for upstream errors.
 - The leak audit's numbers come from model-written test data, until the labelling in step 2 of the end-of-trial checks.
 - The leak audit reads one turn at a time. A solution given in pieces over several messages is not caught and is recorded as an independent solve, so note it in the trial log when you see it.
 - Only the core's 16 techniques have curated worked examples. Outside the core, the opening help is the subgoal skeleton, and rung 1 uses LeetCode's first hint only if it passes the rung-1 rule.

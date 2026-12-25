@@ -169,10 +169,10 @@ function blank(s) {
     .replace(/```[\s\S]*?```/g, sp)
     .replace(/`[^`\n]*`/g, sp)
     .replace(/[oOΘθΩω]\s*\([^)]*\)/g, sp)
-    .replace(/\S*\^\S*/g, sp)
+    .replace(/(?<!\S)\S*\^\S*/g, sp)
     .replace(/\[[^\]]*\]/g, sp)
     .replace(/[\w)\]]*\s*(?:<=|>=|==|!=|<|>|=)\s*[-\w.]*/g, sp)
-    .replace(/[\w.]+\s*[*+]\s*[\w.]+/g, sp);
+    .replace(/(?<![\w.])[\w.]+\s*[*+]\s*[\w.]+/g, sp);
 }
 
 /**
@@ -243,12 +243,14 @@ export function parseConfidence(messageText) {
   }
 
   // N成
-  const cnTenthRe = /(?<![\d一二两三四五六七八九十])(\d{1,2}|十|[零〇一二两三四五六七八九])成/g;
+  // 七成五 is 75%. In 七成五个用例没过 the digit counts something else, so a digit needs a word after it that ends the number.
+  const cnTenthRe = /(?<![\d.一二两三四五六七八九十])(\d{1,2}(?:\.\d)?|十|[零〇一二两三四五六七八九])成(?:(半|[二三四五六七八九\d]|一(?!会))(?=\s|$|[的吧左把信可概胜会能对是呢啊了，。,.!！?？;；、)）~…]))?/g;
   while ((m = cnTenthRe.exec(s))) {
     const end = m.index + m[0].length;
     if (overlaps(m.index, end)) continue;
     const v = cnNumber(m[1]);
-    if (v != null && v <= 10) add(v / 10, m.index, end);
+    const more = v === 10 || !m[2] ? 0 : m[2] === '半' ? 5 : cnNumber(m[2]);
+    if (v != null && v <= 10) add((v + more / 10) / 10, m.index, end);
   }
 
   // fractions: 7/10, 70/100, 7 out of 10

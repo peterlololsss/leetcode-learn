@@ -10,7 +10,7 @@ It describes the domain only and **never holds learner state**. The learner's pe
 | `items.json` | problems and their *alternative* approaches: which nodes each approach exercises (a CbKST skill function, not a one-label Q-matrix) |
 | `check-templates.json` | templates for short, code-graded checks (trace, cost, classify, counterexample) and the reference implementations they rely on |
 | `cores/<id>.json` | trial cores: small subsets, each with a model review in `cores/reviews/` (§Cores) |
-| `cores/reviews/<id>.json` | a core's model review, the usual way a core is applied (§Cores) |
+| `cores/reviews/<id>.json` | a core's model review; without one that covers it, a core cannot be used (§Cores) |
 | `validate_catalog.py` | stdlib-only validator. Exits 0 only if every ERROR rule passes; prints WARN lines and stats |
 
 ## Node kinds
@@ -20,7 +20,7 @@ Each kind has an id prefix and an allowed set of evidence forms. Evidence forms 
 | kind | prefix | what it is | allowed evidence forms |
 |---|---|---|---|
 | area | `area.` | a display cluster for the map | none |
-| skill | `skill.` | one of the 25 ladder skills of research/03 §3 (`skill.<skill_id>`) | solve, resolve |
+| skill | `skill.` | one of the 25 ladder skills (DESIGN.md §3.5; `skill.<skill_id>`) | solve, resolve |
 | technique | `tech.` | a leaf technique under a skill (e.g. variable-size sliding window) | solve, resolve, classify, trace, counterexample |
 | ds | `ds.` | data-structure understanding: contract, invariant, cost model, library mapping | trace, cost, classify, solve |
 | transform | `xf.` | an optimization move: a slower approach → a faster one, licensed by a trigger | optimize, solve, classify, cost, counterexample |
@@ -55,7 +55,7 @@ Each kind has an id prefix and an allowed set of evidence forms. Evidence forms 
 
 ## Edges
 
-Every edge has `{type, from, to, source}`. `source` is one of `curriculum:<name>`, `expert`, `data` or `llm_proposed`. Edges with a published source are live as shipped. Edges with `source: llm_proposed` are inert until a shipped review covers them (none does yet), the same rule as the Q-matrix.
+Every edge has `{type, from, to, source}`. `source` is one of `curriculum:<name>`, `expert`, `data` or `llm_proposed`. (`curriculum:research-03` in the data is the project's own working paper on the skill ladder, which is not published.) Edges with a published source are live as shipped. Edges with `source: llm_proposed` are inert until a shipped review covers them (none does yet), the same rule as the Q-matrix.
 
 | type | meaning | extra fields | rule |
 |---|---|---|---|
@@ -73,7 +73,7 @@ Every edge has `{type, from, to, source}`. `source` is one of `curriculum:<name>
 - `not_for` lists the items the example must never be shown for: a variant whose code solves them unchanged or after a one-line change, or an item whose answer has a different form (a count where the example stops at its first hit, or the reverse), with the reason in `review_note`.
 - `review_note` is for reviewers and is never shown to the learner.
 
-The tutor shows these in an e0 = 4 entry scaffold (two) and at hint rung 4 (one), and never fetches a solution at run time.
+The tutor shows two of these in an e0 = 4 entry scaffold, and never fetches a solution at run time.
 
 ## Items
 
@@ -86,11 +86,11 @@ The tutor shows these in an e0 = 4 entry scaffold (two) and at hint rung 4 (one)
   "title_leaks": false,
   "pool": "general",
   "variant_group": null,
-  "verified": false,
+  "verified": true,
   "approaches": [
-    {"id": "brute", "label": "check every substring", "nodes": [{"id": "ds.hash-set", "role": "core"}],
-     "time": "O(n^3)", "space": "O(k)", "passes": false, "signature": ["nested_loop", "hash_set"], "skill": null},
-    {"id": "window", "label": "variable window with a last-seen map",
+    {"id": "brute", "label": "restart the scan from every start index", "nodes": [{"id": "ds.hash-set", "role": "core"}],
+     "time": "O(n^3); O(n * k) with an early stop at the first repeat", "space": "O(k)", "passes": false, "signature": ["nested_loop"], "skill": null},
+    {"id": "window", "label": "variable window over the characters inside (a set, a last-seen map or a count table)",
      "nodes": [{"id": "tech.sliding-window-variable", "role": "core"}, {"id": "ds.hash-map", "role": "support"}],
      "time": "O(n)", "space": "O(k)", "passes": true, "signature": ["two_index"], "skill": "sliding-window"}
   ],
@@ -108,7 +108,7 @@ The tutor shows these in an e0 = 4 entry scaffold (two) and at hint rung 4 (one)
 - When a technique is core in an approach, its parent skill is listed as core too. This is redundant with crediting a node's skill, but explicit.
 - For R11, a transform counts as covered by an item through that item's `transforms` entries.
 - R7's reachability check ignores review status; it is a structural check.
-- Each data file carries a top-level `audit` object. The seed is `unaudited` and model-drafted: usable for Tier 0 simulation and content review only.
+- Each data file carries a top-level `audit` object. It says `unaudited`: the seed as a whole is model-drafted, and usable for Tier 0 simulation and content review only. The exception is a core that its model review covers (§Cores).
 
 **Approach attribution** (KNOWLEDGE.md §4.1). Code attributes **every judged submission**, AC or not. It uses the file alone; the learner's plan plays no part, so a claim never decides credit:
 1. Extract features from code reachable from the entry method, ignoring unused imports. The extractor is versioned, and in v1 it supports Python.
@@ -178,7 +178,8 @@ A core is a small subset of the catalog for a trial: `{id, title, description, s
 - `reviewed_on` (`YYYY-MM-DD`), `reviewers` and `authors` (each `{role, model}`);
 - `core_sha256`: the core file's hash;
 - `rows_sha256`: the digest of the core's content rows (canonical JSON of what the review packet renders: techniques, worked examples, items, approaches, transforms, rung-1 hints and check templates with their references), without the packet's prose;
-- `checks`, `findings`, `measurements` and `limits`: what was checked, what was found and fixed, and what the review cannot show.
+- `checks`, `findings`, `measurements` and `limits`: what was checked, what was found and fixed, and what the review cannot show;
+- `evidence`: where the maintainers keep the review's working files. That folder is not published.
 
 **Review coverage.** At catalog install, every core whose record matches the current core file and rows marks its items, reserves and templates reviewed. Any change to a covered row leaves the core uncovered until it is reviewed again, and `learnctl study` and learn mode refuse it outside Tier 0 simulation. The cores and review records are part of the catalog version.
 
@@ -188,7 +189,7 @@ Every rule is an ERROR unless marked WARN.
 
 - **R1.** Ids are unique, match `^[a-z]+\.[a-z0-9]+(-[a-z0-9]+)*$`, and the prefix matches the kind.
 - **R2.** Every non-area node has an existing `parent`. Skill parents are areas. Technique parents are skills. Other kinds' parents are areas or skills.
-- **R3.** The skill nodes are exactly the 25 legacy skills (`legacy_skill_id` set = research/03 §3).
+- **R3.** The skill nodes are exactly the 25 legacy skills (the list in DESIGN.md §3.5).
 - **R4.** Kind-specific required fields are present and non-empty. Summaries are at most 30 words. `evidence_forms` is non-empty (except for areas) and within the kind's allowed set.
 - **R5.** Edge endpoints exist. No self-loops, no duplicate edges, and only known edge types. A `contrasts` pair is unordered-unique and has a discriminator.
 - **R6.** `requires` and `variant_of` are acyclic. Report the longest `requires` chain.

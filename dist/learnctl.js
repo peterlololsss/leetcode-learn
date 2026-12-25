@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 // learnctl: the outer harness (DESIGN §3.6). Short-lived; owns setup, the launch, finalize, the map,
 // maintenance and doctor. Exit codes: 0 ok, 1 failure, 2 usage.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, realpathSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, realpathSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeCtx, validateLaunch, endedByUpdate } from './lib/session.js';
-import { learnHome, homePaths, pluginVersion, PLUGIN_ROOT, CATALOG_DIR, SKILLS_DIR, MOCK_UPSTREAM } from './lib/paths.js';
-import { transcriptHasAssistantTurns, LEARN_COMMAND } from './lib/inSession.js';
+import { learnHome, learnHomes, realHomeOf, homePaths, pluginVersion, PLUGIN_ROOT, CATALOG_DIR, SKILLS_DIR, MOCK_UPSTREAM } from './lib/paths.js';
+import { transcriptHasAssistantTurns, simulationOn, elsewhereText, LEARN_COMMAND } from './lib/inSession.js';
 import { catalogStatus, readCatalog } from './lib/catalog.js';
-import { rebuild, derivedChecksum, rebuildFailure, markFailureTold } from './lib/projector.js';
+import { rebuild, derivedChecksum, rebuildFailure, markFailureTold, isSimulationRecord, lastInRecord, simulatedProblems } from './lib/projector.js';
 import { appendEvent, SRC } from './lib/events.js';
-import { getMeta, setMeta, OldSchemaError } from './lib/db.js';
+import { getMeta, setMeta, openDb, OldSchemaError } from './lib/db.js';
 import { UPGRADED, upgradedText } from './lib/upgrade.js';
 import { renderHtmlMap, mapSnapshot } from './lib/map.js';
 import { itemNodes } from './lib/content.js';
@@ -26,8 +26,9 @@ import { createUpstream } from './lib/upstream.js';
 import { uuid, sha256, pj, VERSION } from './lib/util.js';
 import { parse, UsageError, COMMANDS, topHelp, commandHelp } from './lib/learnctl/args.js';
 import {
-  HOME_DIRS, WEEK_MS, clock, claudeBin, readConfig, writeConfig, installAndRebuild, catalogCounts, replayDiff, otherVersion, rebuildFailedText, backup, listBackups,
+  HOME_DIRS, WEEK_MS, clock, claudeBin, readConfig, writeConfig, installAndRebuild, catalogCounts, replayDiff, otherVersion, rebuildFailedText, failureText, installedServer, INSTALL_SERVER, backup, listBackups,
   finalizeOne, sessionKnown, closeEndedLaunches, sweepTargets, dueCounts, dueLine, notify, leetServers,
+  unsettled, settleRecord, droppedText, withReplay, SIMULATION_RECORD,
 } from './lib/learnctl/ops.js';
 import { materializePlugin, mcpConfig, learnerSettings, writeReadOnlyJson, claudeArgs, claudeEnv, enableJudgeHooks } from './lib/learnctl/launch.js';
 import { doctor } from './lib/learnctl/doctor.js';
@@ -58,13 +59,32 @@ function sayOpened(ctx) {
   return ctx;
 }
 
+/** Say how many simulated problems just stopped counting. */
+function sayDropped({ dropped }) {
+  if (dropped) warn(`learnctl: ${droppedText(dropped)}.`);
+}
+
 /** Open an existing $LEARN_HOME (every command except init refuses to create one). */
 function openHome(o, opts = {}) {
   const paths = homePaths(o.home);
-  if (!existsSync(paths.db)) throw new Fail(`no learner state at ${paths.db}; run: learnctl init`);
-  const open = () => sayOpened(makeCtx({ home: o.home, now: o.now, ...opts }));
+  if (!existsSync(paths.db)) {
+    const real = realHomeOf(o.home, o.env);
+    throw new Fail(real ? `no simulation yet: its own record would be at ${paths.db}. Your real record at ${real} is shown when the simulation option is off.` : `no learner state at ${paths.db}; ${(!o.flags?.home && elsewhereText(o.env)) || 'run: learnctl init'}`);
+  }
+  const make = (more) => sayOpened(makeCtx({ home: o.home, now: o.now, ...more }));
+  const open = () => {
+    const ctx = make(opts);
+    if (!o.settle || !unsettled(ctx.db, false)) return ctx;
+    ctx.close();
+    const w = make({});
+    try { sayDropped(settleRecord(w, false)); } finally { w.close(); }
+    return make(opts);
+  };
   try {
-    return open();
+    const ctx = open();
+    const failed = SHOWS.has(o.command) && !ctx.rebuildError && rebuildFailure(ctx.db);
+    if (failed) warn(`learnctl: ${failureText(failed)}. See learnctl doctor.`);
+    return ctx;
   } catch (e) {
     if (!opts.readOnly || !(e instanceof OldSchemaError)) throw e;
     openHome(o).close(); // a command that only reads still needs today's schema
@@ -172,11 +192,24 @@ function printLeetServers(env) {
 
 // ------------------------------------------------------------------ init
 
+/** The settings a new simulation takes over from the real home: all but the server. */
+function settingsOf(home) {
+  try {
+    const { upstream_entry, upstream_sha256, ...settings } = readConfig(homePaths(home)) ?? {};
+    return settings;
+  } catch { return null; } // the real home's own commands report it
+}
+
+/** A server that lies in a plugin folder (vendored, or the mock judge) belongs to that version; no one chose it. */
+const shippedServer = (entry) => ['../../../..', '../../..'].some((up) => existsSync(path.join(entry, up, '.claude-plugin', 'plugin.json')));
+
 async function cmdInit(o) {
   const home = o.home;
   const paths = homePaths(home);
   let existing = null;
   try { existing = readConfig(paths); } catch { throw new Fail(`${paths.config} is not valid JSON; fix or remove it`); }
+  const real = existing ? null : realHomeOf(home, o.env);
+  existing ??= real && settingsOf(real);
   const site = o.flags.site ?? existing?.site ?? 'global';
   if (!SITES.has(site)) throw new UsageError(`--site must be global or cn, not ${site}`, 'init');
   const lang = o.flags.lang ?? existing?.lang ?? 'python3';
@@ -185,16 +218,17 @@ async function cmdInit(o) {
   const premium = o.flags.premium ? true : o.flags['no-premium'] ? false : Boolean(existing?.premium);
 
   let entry = o.flags.upstream ? path.resolve(o.flags.upstream) : null;
+  let installed = {};
   if (!entry) {
-    const found = discoverUpstream();
-    if (found.length) entry = found[found.length - 1];
-    else if (existing?.upstream_entry && existsSync(existing.upstream_entry)) entry = existing.upstream_entry;
+    const pinned = existing?.upstream_entry && existsSync(existing.upstream_entry) ? existing.upstream_entry : null;
+    installed = installedServer();
+    entry = pinned && !shippedServer(pinned) ? pinned : installed.entry ?? discoverUpstream().at(-1) ?? pinned;
   }
   if (!entry) {
     throw new Fail([
-      `No upstream LeetCode MCP server found under ${path.join(PLUGIN_ROOT, 'upstream')}/*/build/index.js.`,
-      'Vendor a reviewed build of jinzcdev/leetcode-mcp-server there, or pass its entry file:',
-      '  learnctl init --upstream /path/to/leetcode-mcp-server/build/index.js',
+      `No upstream LeetCode MCP server found${installed.problem ? `: ${installed.problem}` : ''}. Install it, then run learnctl init again:`,
+      `  ${INSTALL_SERVER}`,
+      'Or pass the entry file of a build in another folder: learnctl init --upstream /path/to/leetcode-mcp-server/build/index.js',
       `For a Tier 0 simulation without LeetCode, use the mock: learnctl init --upstream '${path.join(PLUGIN_ROOT, 'test', 'mock', 'leetcode-mock.js')}'`,
     ].join('\n'));
   }
@@ -203,14 +237,14 @@ async function cmdInit(o) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   for (const d of HOME_DIRS) mkdirSync(path.join(home, d), { recursive: true, mode: 0o700 });
   const fresh = !existsSync(paths.db);
+  if (real && fresh && existsSync(homePaths(real).params) && !existsSync(paths.params)) copyFileSync(homePaths(real).params, paths.params);
   writeTick(home);
   const ctx = sayOpened(makeCtx({ home, now: o.now, replay: false })); // installing the catalog replays the log
   try {
     const cat = installAndRebuild(ctx);
     if (cat.rebuildError) warn(`learnctl: ${rebuildFailedText(cat.rebuildError)}. See learnctl doctor.`);
     const sha = upstreamHash(entry);
-    const cfg = { site, lang, premium, upstream_entry: entry, upstream_sha256: sha };
-    writeConfig(paths, cfg);
+    writeConfig(paths, { ...existing, site, lang, premium, upstream_entry: entry, upstream_sha256: sha });
     const changed = [];
     for (const [key, value] of Object.entries({ site, lang, premium })) {
       const cur = ctx.db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -546,6 +580,10 @@ const chosenCore = (ctx) => pj(ctx.db.prepare("SELECT value FROM settings WHERE 
  */
 function followRelease(ctx) {
   writeTick(ctx.home);
+  // Started in one default home, the other one's entry would go on naming the version before an update. A start in a home
+  // of its own, perhaps from a second copy of the plugin, leaves both alone.
+  const homes = learnHomes({ ...ctx.env, LEARN_HOME: '' });
+  if (homes.includes(path.resolve(ctx.home))) for (const h of homes) if (existsSync(path.join(h, TICK))) writeTick(h);
   const notes = [];
   if (catalogStatus(ctx.db)?.catalog_version !== readCatalog(CATALOG_DIR).version) {
     const { rebuildError } = installAndRebuild(ctx);
@@ -588,7 +626,10 @@ function cmdReport(o) {
   if (f.sample && !(Number.isInteger(n) && n > 0)) throw new UsageError('--sample N needs a positive integer', 'report');
   if (n && !f['sample-out']) throw new UsageError('--sample needs --sample-out DIR', 'report');
   return withCtx(o, (ctx) => {
-    const rep = trialReport(ctx.db, { sinceMs, nowMs: ctx.now(), includeSimulation: Boolean(f['include-simulation']) });
+    const simulation = isSimulationRecord(ctx.db);
+    const all = simulation || Boolean(f['include-simulation']);
+    const read = (db) => trialReport(db, { sinceMs, nowMs: ctx.now(), includeSimulation: all });
+    const rep = all && !simulation && simulatedProblems(ctx.db) ? withReplay(ctx.db, { ...ctx, countSimulation: true }, read) : read(ctx.db);
     say(renderReport(rep));
     if (f.json) {
       writeFileSync(path.resolve(f.json), JSON.stringify(rep, null, 2) + '\n', { mode: 0o600 });
@@ -609,10 +650,41 @@ function cmdReport(o) {
 
 // ------------------------------------------------------------------ study
 
+/** Set up the simulation's own home as `learnctl init` does, with the mock judge. */
+async function createSimulationHome(o) {
+  if (!existsSync(MOCK_UPSTREAM)) throw new Fail(`simulation needs the mock judge at ${MOCK_UPSTREAM}, which this copy of the plugin does not include.`);
+  const outer = sink;
+  sink = [];
+  try {
+    await cmdInit({ ...o, command: 'init', flags: { upstream: MOCK_UPSTREAM } });
+    useShippedCore(o, true);
+  } finally { sink = outer; }
+  const earlier = earlierSimulation(o);
+  if (earlier) warn(`learnctl: ${earlier}.`);
+}
+
+/** Up to 0.3.0 simulated problems went into the real record. What to say of them when the simulation gets its own, or null. */
+function earlierSimulation(o) {
+  const real = realHomeOf(o.home, o.env);
+  if (!real || !existsSync(homePaths(real).db)) return null;
+  let db;
+  try {
+    db = openDb(homePaths(real).db, { readOnly: true });
+    const n = simulatedProblems(db);
+    return n ? `${n} simulated problem${n === 1 ? '' : 's'} of an earlier version stay${n === 1 ? 's' : ''} in ${real} and do${n === 1 ? 'es' : ''} not count; the simulation starts a new record` : null;
+  } catch { return null; } finally { db?.close(); }
+}
+
+const otherKindOpen = (sim) => (sim ? 'a real session uses this learner home now. End it first, or give the simulation another home' : 'a simulation uses this learner home now. End it first');
+
 const NO_CLAUDE = 'Cannot find the `claude` program, which learnctl study starts. Install Claude Code for the terminal (https://code.claude.com/docs/en/setup), or set LEARNCTL_CLAUDE_BIN to its full path.';
 
 async function cmdStudy(o) {
   const sim = Boolean(o.flags.simulation);
+  if (sim && realHomeOf(o.home, o.env)) {
+    if (!existsSync(homePaths(o.home).db)) await createSimulationHome(o);
+    warn(`Simulation keeps a record of its own, apart from your real one, in ${o.home}. To see it, add --home "${o.home}" to learnctl report, map or status.`);
+  }
   const ctx = openHome(o);
   let launchId;
   let plan;
@@ -629,6 +701,9 @@ async function cmdStudy(o) {
       if (problem) throw new Fail(`Refusing to start: ${problem}`);
     }
     if (!claudeBin(o.env) && !o.flags['dry-run']) throw new Fail(NO_CLAUDE);
+    const settled = settleRecord(ctx, sim);
+    if (settled.busy) throw new Fail(`Refusing to start: ${otherKindOpen(sim)}.`);
+    sayDropped(settled);
 
     launchId = uuid();
     const runDir = path.join(ctx.paths.run, launchId);
@@ -650,13 +725,14 @@ async function cmdStudy(o) {
     ctx.db.prepare(`INSERT INTO launches (launch_id, created_ms, agent, model_id, plugin_version, skill_tree_hash, config_flags, plugin_root, expires_ms, simulation)
                     VALUES (?, ?, 'claude-code', ?, ?, ?, ?, ?, ?, ?)`)
       .run(launchId, now, o.flags.model || 'default', pluginVersion(PLUGIN_ROOT, VERSION), skillHash, JSON.stringify({}), copyReal,
-        now + ctx.params.launch_ttl_hours * 3600_000, sim ? 1 : 0);
+        Math.round(now + ctx.params.launch_ttl_hours * 3600_000), sim ? 1 : 0);
 
     const home = path.resolve(o.home);
     const mcpPath = path.join(runDir, 'mcp.json');
     const settingsPath = path.join(runDir, 'settings.json');
     writeReadOnlyJson(mcpPath, mcpConfig({ copyRoot: copyReal, home, launchId, config: cfg, simulation: sim, baseEnv: o.env }));
-    writeReadOnlyJson(settingsPath, learnerSettings(home));
+    const defaults = learnHomes({ ...o.env, LEARN_HOME: '' });
+    writeReadOnlyJson(settingsPath, learnerSettings(defaults.includes(home) ? defaults : home));
     plan = {
       launch_id: launchId,
       simulation: sim,
@@ -666,7 +742,7 @@ async function cmdStudy(o) {
       plugin_root: copyReal,
       mcp_config: mcpPath,
       settings: settingsPath,
-      expires_ms: now + ctx.params.launch_ttl_hours * 3600_000,
+      expires_ms: Math.round(now + ctx.params.launch_ttl_hours * 3600_000),
     };
   } finally {
     ctx.close();
@@ -702,7 +778,10 @@ async function cmdStudy(o) {
 
 // ------------------------------------------------------------------ learn start|stop (in-session learn mode)
 
-const CONFIGURE = 'Set the plugin\'s options first: run /plugin, open leetcode-learn on the Installed tab, choose Configure options and set "Upstream LeetCode MCP server" to the built build/index.js of jinzcdev/leetcode-mcp-server (or turn on "Simulation" to try it against the mock judge). Then start a new session and type /leetcode-learn:learn.';
+const AGAIN = `start a new session and type ${LEARN_COMMAND}`;
+const OPTIONS = 'the plugin\'s options (run /plugin, open leetcode-learn on the Installed tab, choose Configure options)';
+/** What to do when no LeetCode server is there. */
+const installText = (problem) => `${problem ?? 'learn mode needs a LeetCode server on this computer, and there is none yet'}. Run this in a terminal, then ${AGAIN}:\n  ${INSTALL_SERVER}\nTo try learn mode without LeetCode, turn on "Simulation" in ${OPTIONS}. A server in another folder is set there too.`;
 
 /** Apply the first shipped core whose model review covers its packet; returns its id, or null. */
 /** Choose a shipped core on first activation: the first one its review covers (any shipped core in simulation). */
@@ -756,9 +835,10 @@ async function learnStart(o) {
     upstream = MOCK_UPSTREAM;
     if (!existsSync(upstream)) return refuse('no_mock', `simulation needs the mock judge at ${upstream}, which this copy of the plugin does not include.`);
   } else {
-    if (!f.upstream) return refuse('not_configured', `learn mode needs a LeetCode upstream server, and none is configured. ${CONFIGURE}`);
-    upstream = path.resolve(f.upstream);
-    if (!existsSync(upstream)) return refuse('not_configured', `the configured upstream entry ${upstream} does not exist. ${CONFIGURE}`);
+    const installed = f.upstream ? { entry: path.resolve(f.upstream) } : installedServer();
+    if (!installed.entry) return refuse('not_configured', installText(installed.problem));
+    upstream = installed.entry;
+    if (!existsSync(upstream)) return refuse('not_configured', `the configured upstream entry ${upstream} does not exist. Correct "Upstream LeetCode MCP server" in ${OPTIONS}, or empty it and run in a terminal: ${INSTALL_SERVER}\nThen ${AGAIN}.`);
   }
 
   // First run (or changed options): what learnctl init does, with the plugin's options.
@@ -776,7 +856,7 @@ async function learnStart(o) {
       if (problem) return refuse('upstream_pin', `refusing to start: ${problem}`);
     }
     runInit = entryChanged || optsChanged;
-    if (entryChanged) notes.push(`pinned the upstream entry from the plugin options: ${upstream}`);
+    if (entryChanged) notes.push(`pinned the upstream entry ${f.upstream ? 'from the plugin options' : 'installed in your home folder'}: ${upstream}`);
   }
   if (runInit) {
     try {
@@ -785,7 +865,12 @@ async function learnStart(o) {
       if (e instanceof Fail || e instanceof UsageError) return refuse('init_failed', e.message);
       throw e;
     }
-    if (firstRun) notes.push(`created the learner home at ${home} (state.db, catalog, config)`);
+    if (firstRun) {
+      const own = sim && realHomeOf(home, o.env);
+      notes.push(`created the ${own ? "simulation's " : ''}learner home at ${home} (state.db, catalog, config)`);
+      const earlier = own && earlierSimulation(o);
+      if (earlier) notes.push(earlier);
+    }
   }
   if (!sim) {
     const problem = pinnedUpstreamProblem(readConfig(paths));
@@ -830,6 +915,10 @@ async function learnStart(o) {
         : `an episode of an earlier session (${open.session_id}) is still open. Close it with: learnctl finalize --session ${open.session_id}`);
     }
 
+    const settled = settleRecord(ctx, sim, { me });
+    if (settled.busy) return refuse('busy', `${otherKindOpen(sim)}, then start learn mode here.`);
+    if (settled.dropped) notes.push(droppedText(settled.dropped));
+
     const skillHash = treeHash(path.join(pluginRoot, 'skills'));
     const oldSkill = getMeta(ctx.db, 'skill_version');
     if (oldSkill !== skillHash) {
@@ -838,7 +927,7 @@ async function learnStart(o) {
     }
     ctx.db.prepare("UPDATE launches SET closed_ms = ? WHERE mode = 'in_session' AND session_id = ? AND closed_ms IS NULL").run(now, sid); // of an earlier version
     const launchId = uuid();
-    const expires = now + ctx.params.launch_ttl_hours * 3600_000;
+    const expires = Math.round(now + ctx.params.launch_ttl_hours * 3600_000);
     ctx.db.prepare(`INSERT INTO launches (launch_id, created_ms, agent, model_id, plugin_version, skill_tree_hash, config_flags, plugin_root, expires_ms, simulation, mode, session_id)
                     VALUES (?, ?, 'claude-code', ?, ?, ?, ?, ?, ?, ?, 'in_session', ?)`)
       .run(launchId, now, f.model || 'default', pluginVersion(pluginRoot, VERSION), skillHash, JSON.stringify({}), pluginRoot, expires, sim ? 1 : 0, sid);
@@ -859,7 +948,7 @@ async function learnStart(o) {
     }
     const failed = rebuildFailure(ctx.db);
     if (failed && !failed.told) {
-      notes.push(`${rebuildFailedText(failed.reason)}; learnctl doctor says what to do`);
+      notes.push(`${failureText(failed)}; learnctl doctor says what to do`);
       markFailureTold(ctx.db);
     }
     const core = pj(ctx.db.prepare("SELECT value FROM settings WHERE key = 'core'").get()?.value, null);
@@ -927,9 +1016,11 @@ async function cmdFinalize(o) {
 function cmdDue(o) {
   return withCtx(o, (ctx) => {
     const counts = dueCounts(ctx.db, ctx.now(), ctx);
+    const simulation = isSimulationRecord(ctx.db);
+    if (simulation) say(SIMULATION_RECORD);
     say(dueLine(counts));
     if (o.flags.notify) {
-      const r = notify(ctx.paths, counts, ctx.now(), o.env);
+      const r = simulation ? { sent: false, reason: 'a simulation is never announced' } : notify(ctx.paths, counts, ctx.now(), o.env);
       say(r.sent ? `notification sent (${r.reason}).` : `no notification: ${r.reason}.`);
     }
     return 0;
@@ -946,14 +1037,16 @@ function cmdMap(o) {
     const open = db.prepare('SELECT * FROM v_open_episode').get() || null;
     const masked = open && (MASKED_MODES.has(open.mode) || open.format === 'check') && open.slug ? itemNodes(db, open.slug) : new Set();
     if (open && open.format === 'check' && open.template_id) for (const n of templateById(db, open.template_id)?.nodes || []) masked.add(n);
-    const prev = db.prepare(`SELECT payload FROM events WHERE type = 'map_viewed' ORDER BY event_id DESC LIMIT 1`).get();
+    const prev = lastInRecord(db, 'map_viewed');
+    const simulation = isSimulationRecord(db);
     const dueChecks = dueCounts(db, now, ctx).checks;
-    const html = renderHtmlMap(db, { maskedNodes: masked, previousLevels: prev ? pj(prev.payload, {}).snapshot : undefined, dueChecks, nowMs: now });
+    const html = renderHtmlMap(db, { maskedNodes: masked, previousLevels: prev ? pj(prev.payload, {}).snapshot : undefined, dueChecks, nowMs: now, notice: simulation ? SIMULATION_RECORD : null });
     const file = o.flags.out ? path.resolve(o.flags.out) : path.join(ctx.paths.map, 'index.html');
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, html);
     ev(ctx, 'map_viewed', { view: 'html', after_self_assessment: false, nodes_shown_hash: sha256(html), snapshot: mapSnapshot(db) }, { actor: 'learner', capture: 'observed' });
     say(file);
+    if (simulation) say(SIMULATION_RECORD);
     return 0;
   });
 }
@@ -1015,6 +1108,9 @@ async function cmdTick(o) {
 function cmdStatus(o) {
   return withCtx(o, (ctx) => {
     const { db } = ctx;
+    if (isSimulationRecord(db)) say(SIMULATION_RECORD);
+    const elsewhere = !o.flags.home && elsewhereText(o.env);
+    if (elsewhere) say(`Note: ${elsewhere}.`);
     const skills = db.prepare(`SELECT name, level, fragile FROM v_learner_summary WHERE level IS NOT NULL AND level != 'unseen'`).all();
     const order = ['transferable', 'retained', 'learned', 'acquiring'];
     if (!skills.length) say('Skills: no evidence yet.');
@@ -1088,6 +1184,16 @@ const HANDLERS = {
 
 // ------------------------------------------------------------------ main
 
+/** Commands that show a record. In the default real home they first take simulated problems of 0.3.0 and before out of it. */
+const SHOWS = new Set(['report', 'map', 'status', 'due']);
+
+/** --home, else $LEARN_HOME, else the default home: the simulation's own when the command or the option asks for one. A sign-in is always real. */
+function chooseHome({ command, flags }, env) {
+  if (flags.home) return { home: path.resolve(flags.home) };
+  const simulation = 'simulation' in COMMANDS[command].flags ? Boolean(flags.simulation) : !command.startsWith('auth ') && simulationOn(env);
+  return { home: learnHome(env, { simulation }), settle: !simulation && !env.LEARN_HOME && SHOWS.has(command) };
+}
+
 async function main(argv, env) {
   let p;
   try {
@@ -1102,7 +1208,7 @@ async function main(argv, env) {
   }
   if (!p.command) { say(topHelp()); return 0; }
   if (p.help) { say(commandHelp(p.command)); return 0; }
-  const o = { command: p.command, flags: p.flags, env, now: clock(env), home: p.flags.home ? path.resolve(p.flags.home) : learnHome(env) };
+  const o = { command: p.command, flags: p.flags, env, now: clock(env), ...chooseHome(p, env) };
   if (COMMANDS[p.command].notInV1) return notInV1(o);
   try {
     return await HANDLERS[p.command](o);

@@ -14,7 +14,7 @@ Find out, quickly and without spoiling the measurement, whether the learner has 
 <!-- protected:begin id=diagnostic-purity -->
 ## Rules
 
-1. **Measure, don't teach.** During a diagnostic give only metacognitive prompts: restate the problem, describe a brute force, try a small example by hand. Never name a technique, hint at one, or explain the solution, not even after the attempt ends. If the learner wants to learn this problem, finish the diagnostic; the problem then becomes a normal practice problem.
+1. **Measure, don't teach.** During a diagnostic give only metacognitive prompts: restate the problem, describe a brute force, try a small example by hand. Never name a technique, hint at one, or explain the solution, not even after the attempt ends. If the learner asks for a hint or the solution, end the diagnostic; the problem then becomes a normal practice problem.
 2. **No labels.** Never say or imply which pattern the problem tests.
 3. **The learner's words only.** Their first step, brute force and confidence are recorded exactly as they said them.
 4. **Your judgment is not evidence.** Whether their first step looks workable is your hypothesis; it only chooses how the next problem starts.
@@ -29,7 +29,7 @@ Find out, quickly and without spoiling the measurement, whether the learner has 
 - **No workable first step:** end the diagnostic here. That is the finding.
 - **Workable first step:** let them code and submit without help, offering only metacognitive prompts. When the time box ends, stop.
 - **Close neutrally:** "Thanks, that tells me where to start this pattern." Do not debrief the solution.
-- **If they push for the answer:** "This one is a placement check, so I won't teach during it. We can stop it now and then work through it properly as a practice problem."
+- **If they ask for the solution:** show it; that ends the check. **For a hint:** "This one is a placement check, so there is no hint inside it. I can end the check and give you one."
 <!-- pedagogy:end -->
 
 <!-- binding:begin id=diagnose-calls -->
@@ -43,8 +43,7 @@ Find out, quickly and without spoiling the measurement, whether the learner has 
 | No workable first step | `close_episode(episode_id, "no_first_step")`, and `note_hypothesis(<node>, "prereq_gap", <one sentence>, cites=[<the plan record>])`, where `<node>` is the skill (`skill.<id>`) or a finer catalog node. |
 | Attempt | `run(episode_id)`; `submit(episode_id)` (the learner approves the submit prompt) |
 | Close | `close_episode(episode_id, "ac")` on Accepted, `"timeout"` at the time box, `"parked"` with `asked=<their whole sentence>` if the learner says they want to stop |
-
-If the tutor refuses a hint during a diagnostic, that is expected: say the problem is a placement check.
+| They ask for the solution or a hint | `reveal(episode_id, asked)`: the confirmation box offers to end the check. `request_hint(episode_id, asked)`: say what it answers, and after their yes call it again with that sentence. Either way the problem becomes practice (`now_practice`): say so in one sentence |
 <!-- binding:end -->
 
 <!-- pedagogy:begin id=diagnose-tunables -->

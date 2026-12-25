@@ -81,7 +81,7 @@ export const DEFAULT_PARAMS = Object.freeze({
   hypothesis_ttl_days: 14,
   map_review_cycle_days: 7,
   launch_ttl_hours: 12,
-  attest_max_age_s: 120,
+  attest_max_age_s: 12 * 3600, // counts from before the confirmation box, which the learner may leave open; learn mode itself also ends, launch_ttl_hours after it began
   token_max_turns_back: 1,
   tz_offset_min: 0,
 
@@ -106,11 +106,11 @@ function merge(a, b) {
 
 export const paramsHash = (p) => sha256(stableStringify(p));
 
-/** Time box for a mode and difficulty label. */
+/** Time box for a mode and difficulty label, in whole seconds. */
 export function timeBox(params, mode, difficulty) {
   const base = params.time_box_s[difficulty] ?? params.time_box_s.Medium;
-  if (mode === 'diagnostic') return params.diagnostic_full_s;
+  if (mode === 'diagnostic') return Math.round(params.diagnostic_full_s);
   if (mode === 'retrieval') return Math.round(base * params.retrieval_time_factor);
   if (mode === 'transfer') return Math.round(base * params.transfer_time_factor);
-  return base;
+  return Math.round(base);
 }

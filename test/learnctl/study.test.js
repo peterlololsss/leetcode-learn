@@ -160,7 +160,7 @@ test('the tutor started from the written mcp.json accepts the launch (INV-21), a
     const plan = JSON.parse(sb.run(['study', '--simulation', '--dry-run']).out);
     const t = JSON.parse(readFileSync(plan.mcp_config, 'utf8')).mcpServers.tutor;
     const call = async () => {
-      const c = new StdioClient(t.command, t.args, { env: { PATH: sb.env.PATH, HOME: sb.env.HOME, ...t.env } });
+      const c = new StdioClient(t.command, t.args, { env: { PATH: sb.env.PATH, HOME: sb.env.HOME, USERPROFILE: sb.env.HOME, ...t.env } });
       try {
         await c.start({ timeoutMs: 15000 });
         const names = (await c.listTools({ timeoutMs: 15000 })).map((x) => x.name);

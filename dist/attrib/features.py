@@ -1,4 +1,4 @@
-"""leetcode-learn approach-attribution feature extractor, version py-ast-7.
+"""leetcode-learn approach-attribution feature extractor, version py-ast-8.
 
 Protocol: read one JSON object {"code": str, "entry": str|null} on stdin and write one JSON object
 {"extractor_version", "ok", "features": {name: 0|1 for all 29}, "reachable": [qualified names],

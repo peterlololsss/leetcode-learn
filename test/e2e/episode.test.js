@@ -204,22 +204,20 @@ test('a TLE with the slow approach then an AC with the fast one is optimize evid
   } finally { s.cleanup(); }
 });
 
-test('reveal needs a plan and the learner request, nothing else, and makes the attempt assisted', async () => {
+test('reveal needs the learner request, nothing else, and makes the attempt assisted', async () => {
   const s = setup();
   try {
     s.say('two-sum please');
     let r = await s.call('start_episode', { item: 'two-sum' });
     const id = r.episode_id;
     s.say('I give up, show me the solution');
-    r = await s.call('reveal', { episode_id: id, asked: 'I give up, show me the solution' });
-    assert.equal(r.code, 'phase', 'no reveal before a plan (INV-01)');
-    await commit(s, id);
     r = await s.call('reveal', { episode_id: id, asked: 'show it to me' });
     assert.equal(r.code, 'no_learner_request', 'the quote must be the learner\'s (INV-07)');
     r = await s.call('reveal', { episode_id: id, asked: 'I give up, show me the solution' });
     assert.equal(s.lastDecision, 'ask');
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.phase, 'REVEALED');
+    assert.equal(s.events('commitment').at(-1).payload.by, 'request', 'the request stands in the plan\'s place (INV-01)');
     s.say('The key idea is to look up the complement in a map');
     await s.call('record', { episode_id: id, kind: 'restatement', text: 'The key idea is to look up the complement in a map' });
     r = await s.call('close_episode', { episode_id: id, reason: 'revealed' });

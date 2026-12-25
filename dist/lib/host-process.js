@@ -2,16 +2,47 @@
 // CLAUDE_PID is Claude Code's own process id, which it gives every hook command (code.claude.com/docs/en/env-vars).
 // A process id is used again after its process has ended, so the start time is kept with it.
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readlinkSync } from 'node:fs';
+import { existsSync, readFileSync, readlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sha256 } from './util.js';
 
-const LOOKUP_MS = 5000;
+const LOOKUP_MS = 8000; // the first PowerShell after a boot takes seconds; the SessionStart hook has 10 s in all
 const read = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
 const link = (file) => { try { return readlinkSync(file); } catch { return null; } };
 
+const bootId = () => read('/proc/sys/kernel/random/boot_id').trim();
+
+/** A Mac's name can change with its network, so there the id of its hardware says which computer this is (about 3 ms, once). */
+let mac;
+function computer() {
+  if (process.platform === 'darwin') {
+    mac ??= (spawnSync('/usr/sbin/sysctl', ['-n', 'kern.uuid'], { encoding: 'utf8', timeout: LOOKUP_MS, stdio: ['ignore', 'pipe', 'ignore'] }).stdout || '').trim();
+    if (mac) return '#' + sha256(mac).slice(0, 16);
+  }
+  return os.hostname().split('.')[0];
+}
+
 /** Where a process id means something: this computer and, on Linux, this container. */
-const place = () => [process.platform, os.hostname().split('.')[0], process.platform === 'linux' ? link('/proc/self/ns/pid') : null].filter(Boolean).join(' ');
+const place = () => [process.platform, computer(), process.platform === 'linux' ? link('/proc/self/ns/pid') : null].filter(Boolean).join(' ');
+
+/** Was this process recorded on this computer? `started` on Linux begins with the id of the boot, which no other computer has. */
+function here(p) {
+  if (!p.place) return false;
+  if (p.place === place() || p.place === `${process.platform} ${os.hostname().split('.')[0]}`) return true;
+  const ns = process.platform === 'linux' && link('/proc/self/ns/pid');
+  return Boolean(ns && bootId() && p.place.endsWith(' ' + ns) && p.started?.startsWith(bootId() + ' '));
+}
+
+/**
+ * 0.3.0 recorded the name of a Mac, which can be another one by now. A session's transcript lies on the computer it ran on,
+ * so a launch whose transcript is here ran here. Without that it may be another computer's, on a home that two share.
+ */
+function hereByTranscript(db, launchId, p) {
+  if (process.platform !== 'darwin' || !p.place?.startsWith('darwin ') || p.place.startsWith('darwin #')) return false;
+  return db.prepare(`SELECT json_extract(payload, '$.transcript_path') AS file FROM events
+                     WHERE type = 'session_started' AND json_extract(payload, '$.launch_id') = ?`).all(launchId).some((r) => r.file && existsSync(r.file));
+}
 
 /** Is there a process with this id? No other program is started. */
 function exists(pid) {
@@ -22,7 +53,7 @@ function exists(pid) {
 const LOOKUP = {
   linux(pid) {
     const [state, ...rest] = read(`/proc/${pid}/stat`).replace(/^[^]*\) /, '').split(' ');
-    const boot = read('/proc/sys/kernel/random/boot_id').trim();
+    const boot = bootId();
     return { ended: state === 'Z' || state === 'X', started: rest[18] && boot ? `${boot} ${rest[18]}` : null, program: link(`/proc/${pid}/exe`) };
   },
   darwin(pid) {
@@ -42,7 +73,7 @@ const LOOKUP = {
 };
 
 /**
- * The Claude Code process that runs this hook, or null without CLAUDE_PID. About 2 ms on macOS, nothing on Linux, and
+ * The Claude Code process that runs this hook, or null without CLAUDE_PID. About 5 ms on macOS, nothing on Linux, and
  * one start of PowerShell on Windows, so callers keep the answer.
  * @returns {{place: string, pid: number, started: string|null, program: string|null}|null}
  */
@@ -54,8 +85,8 @@ export function hostProcess(env = process.env) {
 }
 
 /** Has this process certainly ended? False whenever that cannot be told. */
-export function hasEnded(p) {
-  if (!p.pid || p.place !== place()) return false;
+export function hasEnded(p, ours = here(p)) {
+  if (!p.pid || !ours) return false;
   if (!exists(p.pid)) return true;
   if (!p.started) return false;
   const now = LOOKUP[process.platform]?.(p.pid) ?? {};
@@ -90,5 +121,8 @@ export function recordProcess(db, launchId, env, { fresh = false, process: known
  */
 export function launchEnded(db, launchId, me = null) {
   const ps = launchProcesses(db, launchId);
-  return ps.length > 0 && ps.every((p) => (me?.started && same(p, me)) || hasEnded(p));
+  return ps.length > 0 && ps.every((p) => {
+    const ours = here(p) || hereByTranscript(db, launchId, p);
+    return (ours && me?.started && p.pid === me.pid && p.started === me.started) || hasEnded(p, ours);
+  });
 }
